@@ -49,9 +49,14 @@ body {
   /* Prevent horizontal scroll from animations */
 }
 
-a {
-  color: inherit;
-  text-decoration: none;
+/* In the base layer so Tailwind's color and underline utilities on links
+   still win. Unlayered, this beat every utility and left links dark-on-dark (e.g.
+   the bottom tab bar and dark pill buttons). */
+@layer base {
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
 }
 
 /* Keep page content clear of the fixed bottom tab bar on phones.

@@ -432,21 +432,21 @@ export default async function Home() {
             <div className="mt-8 relative z-10 flex flex-wrap gap-x-6 gap-y-2">
               <a
                 href="/income"
-                className="group/income inline-flex items-center gap-2 rounded-lg text-sm font-bold text-brand-dark transition-colors hover:text-brand-lime"
+                className="group/income inline-flex items-center gap-2 rounded-lg text-sm font-bold text-brand-dark decoration-brand-lime decoration-2 underline-offset-8 hover:underline"
               >
                 {"تفاصيل الداخل والتبرعات"}
                 <svg className="w-4 h-4 rtl:rotate-180 transition-transform motion-safe:group-hover/income:-translate-x-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 8l4 4m0 0l-4 4m4-4H3" /></svg>
               </a>
               <a
                 href="/expenses"
-                className="group/details inline-flex items-center gap-2 rounded-lg text-sm font-bold text-brand-dark transition-colors hover:text-brand-lime"
+                className="group/details inline-flex items-center gap-2 rounded-lg text-sm font-bold text-brand-dark decoration-brand-lime decoration-2 underline-offset-8 hover:underline"
               >
                 {"\u062a\u0641\u0627\u0635\u064a\u0644 \u0627\u0644\u062e\u0627\u0631\u062c \u0648\u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062a"}
                 <svg className="w-4 h-4 rtl:rotate-180 transition-transform motion-safe:group-hover/details:-translate-x-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 8l4 4m0 0l-4 4m4-4H3" /></svg>
               </a>
               <a
                 href="/products"
-                className="group/products inline-flex items-center gap-2 rounded-lg text-sm font-bold text-brand-dark transition-colors hover:text-brand-lime"
+                className="group/products inline-flex items-center gap-2 rounded-lg text-sm font-bold text-brand-dark decoration-brand-lime decoration-2 underline-offset-8 hover:underline"
               >
                 {"\u0627\u0644\u0645\u0646\u062a\u062c\u0627\u062a \u0648\u0627\u0644\u0623\u0633\u0639\u0627\u0631"}
                 <svg className="w-4 h-4 rtl:rotate-180 transition-transform motion-safe:group-hover/products:-translate-x-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 8l4 4m0 0l-4 4m4-4H3" /></svg>
