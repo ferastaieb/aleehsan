@@ -1,14 +1,13 @@
 import LedgerList from "@/components/LedgerList";
-import { loadDetails } from "@/lib/db";
+import { getPublicExpenses } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
 export default async function ExpensesPage() {
-  const details = await loadDetails();
+  const expenseEntries = await getPublicExpenses();
   const formatter = new Intl.NumberFormat("ar-SA");
   const formatMoney = (value: number) => `${formatter.format(value)} ليرة`;
 
-  const expenseEntries = details.filter((entry) => entry.kind === "expense");
   const expensesTotal = expenseEntries.reduce(
     (total, entry) => total + (entry.amount ?? 0),
     0,

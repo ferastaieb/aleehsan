@@ -59,3 +59,47 @@ export type Store = {
   gallery: GalleryItem[];
   products: Product[];
 };
+
+export type WageType = "monthly" | "weekly" | "daily" | "hourly";
+
+export type EmployeeStatus = "active" | "paused";
+
+export type WorkDay = "sat" | "sun" | "mon" | "tue" | "wed" | "thu" | "fri";
+
+export type Employee = {
+  id: number;
+  name: string;
+  role: string;
+  phone: string;
+  wage: number;
+  wage_type: WageType;
+  work_days: WorkDay[];
+  /** "HH:MM", 24-hour clock. */
+  start_time: string;
+  /** "HH:MM", 24-hour clock. */
+  end_time: string;
+  /** "YYYY-MM-DD", or "" when unknown. */
+  hire_date: string;
+  status: EmployeeStatus;
+  notes: string;
+  created_at: string;
+};
+
+export type SalaryPayment = {
+  id: number;
+  employee_id: number;
+  /** Name at the time of payment, so history survives the employee being deleted. */
+  employee_name: string;
+  amount: number;
+  /** Month the payment is for, "YYYY-MM". */
+  period: string;
+  /** "YYYY-MM-DD" */
+  paid_on: string;
+  note: string;
+  created_at: string;
+};
+
+export type Payroll = {
+  employees: Employee[];
+  payments: SalaryPayment[];
+};

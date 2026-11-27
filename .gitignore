@@ -26,6 +26,8 @@
 # data
 /data/*.db
 /data/*.db-*
+# Private: wages and phone numbers must not reach the public repository.
+/data/payroll.json
 
 # misc
 .DS_Store

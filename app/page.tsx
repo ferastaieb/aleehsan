@@ -5,6 +5,7 @@ import FloatingQuickActions from "@/components/FloatingQuickActions";
 import ScrollReveal from "@/components/ScrollReveal";
 import { loadDetails } from "@/lib/db";
 import { getDashboardData } from "@/lib/data";
+import { formatMonth } from "@/lib/employees";
 import type { GalleryItem } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -121,7 +122,7 @@ function renderGalleryMedia(item: GalleryItem): ReactNode {
 
 export default async function Home() {
   const [dashboardData, details] = await Promise.all([
-    getDashboardData({ incrementVisitors: true }),
+    getDashboardData(),
     loadDetails(),
   ]);
   const { settings, gallery } = dashboardData;
@@ -129,12 +130,15 @@ export default async function Home() {
   const hasGallery = Array.isArray(gallery) && gallery.length > 0;
 
   const formatMoney = (value: number) => `${formatter.format(value)} \u0644\u064a\u0631\u0629`;
+  const formatPercent = (value: number) => `${formatter.format(value)}\u066a`;
   let biggestDonation: number | null = null;
+  let totalReceived = 0;
   for (const entry of details) {
     if (
       (entry.kind === "donation" || entry.kind === "income") &&
       entry.amount !== null
     ) {
+      totalReceived += entry.amount;
       biggestDonation =
         biggestDonation === null
           ? entry.amount
@@ -143,6 +147,28 @@ export default async function Home() {
   }
   const biggestDonationText =
     biggestDonation === null ? "\u0644\u0627 \u062a\u0648\u062c\u062f \u0628\u064a\u0627\u0646\u0627\u062a" : formatMoney(biggestDonation);
+  const biggestDonationShare =
+    biggestDonation !== null && totalReceived > 0
+      ? Math.round((biggestDonation / totalReceived) * 100)
+      : null;
+  const projectProgress = Math.min(100, Math.max(0, settings.progress_percent));
+
+  const lastUpdated = Math.max(
+    0,
+    ...[settings.updated_at, ...details.map((entry) => entry.created_at)]
+      .map((value) => Date.parse(value))
+      .filter((value) => Number.isFinite(value)),
+  );
+  const lastUpdatedMonth =
+    lastUpdated > 0
+      ? formatMonth(
+          new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Asia/Damascus",
+            year: "numeric",
+            month: "2-digit",
+          }).format(lastUpdated),
+        )
+      : null;
 
   // Product figures (price, pieces sold) live on /products only.
   const stats = [
@@ -206,15 +232,17 @@ export default async function Home() {
             />
           </div>
 
-          <div
-            className="mt-8 animate-reveal-up"
-            style={{ animationDelay: "150ms" }}
-          >
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-xs text-brand-lime backdrop-blur-md">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-lime animate-pulse" />
-              {"\u062a\u062d\u062f\u064a\u062b \u0627\u0644\u0634\u0647\u0631 \u0627\u0644\u0623\u0648\u0644"}
-            </span>
-          </div>
+          {lastUpdatedMonth ? (
+            <div
+              className="mt-8 animate-reveal-up"
+              style={{ animationDelay: "150ms" }}
+            >
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-xs text-brand-lime backdrop-blur-md">
+                <span className="h-1.5 w-1.5 rounded-full bg-brand-lime animate-pulse" />
+                {`\u0622\u062e\u0631 \u062a\u062d\u062f\u064a\u062b: ${lastUpdatedMonth}`}
+              </span>
+            </div>
+          ) : null}
 
           <h1
             className="mt-6 font-display text-4xl font-bold leading-[1.15] tracking-tight text-white text-balance md:text-6xl lg:text-7xl animate-reveal-up"
@@ -349,24 +377,55 @@ export default async function Home() {
             <h3 className="font-display text-2xl font-bold text-brand-dark mb-6 relative z-10">{"\u0645\u0644\u062e\u0635 \u0645\u0627\u0644\u064a \u0634\u0641\u0627\u0641"}</h3>
 
             <div className="space-y-6 relative z-10">
-              <div>
-                <div className="flex justify-between text-sm mb-2">
-                  <span className="font-medium">{"\u0627\u0644\u0631\u0635\u064a\u062f"}</span>
-                  <span className="font-display font-bold tabular-nums text-brand-dark">{formatMoney(settings.total_surplus)}</span>
-                </div>
-                <div className="h-2.5 w-full bg-brand-dark/[0.06] rounded-full overflow-hidden shadow-[inset_0_1px_2px_rgba(11,36,22,0.12)]">
-                  <div className="h-full w-[85%] rounded-full bg-gradient-to-l from-brand-lime to-[#a8d93f] shadow-[0_0_14px_-2px_rgba(201,242,92,0.8)]" />
-                </div>
+              <div className="flex items-baseline justify-between gap-4 border-b border-brand-dark/10 pb-5">
+                <span className="text-sm font-medium">{"\u0627\u0644\u0631\u0635\u064a\u062f"}</span>
+                <span className="font-display text-2xl font-bold tabular-nums text-brand-dark">{formatMoney(settings.total_surplus)}</span>
               </div>
 
               <div>
-                <div className="flex justify-between text-sm mb-2">
+                <div className="flex justify-between gap-4 text-sm mb-2">
+                  <span className="font-medium">{"\u062a\u0642\u062f\u0651\u0645 \u0627\u0644\u0645\u0634\u0631\u0648\u0639 \u0627\u0644\u062d\u0627\u0644\u064a"}</span>
+                  <span className="font-display font-bold tabular-nums text-brand-dark">{formatPercent(projectProgress)}</span>
+                </div>
+                <div
+                  className="h-2.5 w-full bg-brand-dark/[0.06] rounded-full overflow-hidden shadow-[inset_0_1px_2px_rgba(11,36,22,0.12)]"
+                  role="progressbar"
+                  aria-valuenow={projectProgress}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={"\u062a\u0642\u062f\u0651\u0645 \u0627\u0644\u0645\u0634\u0631\u0648\u0639 \u0627\u0644\u062d\u0627\u0644\u064a"}
+                >
+                  <div
+                    className="h-full rounded-full bg-gradient-to-l from-brand-lime to-[#a8d93f] shadow-[0_0_14px_-2px_rgba(201,242,92,0.8)]"
+                    style={{ width: `${projectProgress}%` }}
+                  />
+                </div>
+                <p className="mt-2 text-xs text-brand-dark/60">
+                  {settings.project_title}
+                  {settings.remaining_amount > 0
+                    ? ` \u00b7 \u0627\u0644\u0645\u062a\u0628\u0642\u064a \u0644\u0625\u062a\u0645\u0627\u0645\u0647: ${formatMoney(settings.remaining_amount)}`
+                    : ""}
+                </p>
+              </div>
+
+              <div>
+                <div className="flex justify-between gap-4 text-sm mb-2">
                   <span className="font-medium">{"\u0623\u0643\u0628\u0631 \u062a\u0628\u0631\u0639 \u0641\u0631\u062f\u064a"}</span>
                   <span className="font-display font-bold tabular-nums text-brand-gold">{biggestDonationText}</span>
                 </div>
-                <div className="h-2.5 w-full bg-brand-dark/[0.06] rounded-full overflow-hidden shadow-[inset_0_1px_2px_rgba(11,36,22,0.12)]">
-                  <div className="h-full w-[65%] rounded-full bg-gradient-to-l from-brand-gold to-[#c79f3e] shadow-[0_0_14px_-2px_rgba(217,182,90,0.7)]" />
-                </div>
+                {biggestDonationShare !== null ? (
+                  <>
+                    <div className="h-2.5 w-full bg-brand-dark/[0.06] rounded-full overflow-hidden shadow-[inset_0_1px_2px_rgba(11,36,22,0.12)]">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-l from-brand-gold to-[#c79f3e] shadow-[0_0_14px_-2px_rgba(217,182,90,0.7)]"
+                        style={{ width: `${biggestDonationShare}%` }}
+                      />
+                    </div>
+                    <p className="mt-2 text-xs text-brand-dark/60">
+                      {`\u064a\u0645\u062b\u0651\u0644 ${formatPercent(biggestDonationShare)} \u0645\u0646 \u0625\u062c\u0645\u0627\u0644\u064a \u0627\u0644\u062f\u0627\u062e\u0644 (${formatMoney(totalReceived)})`}
+                    </p>
+                  </>
+                ) : null}
               </div>
             </div>
 

@@ -1,12 +1,13 @@
 /* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
-import { cookies } from "next/headers";
 
+import { isAdmin } from "@/lib/auth";
 import { getDashboardData } from "@/lib/data";
 import { loadDetails } from "@/lib/db";
 import type { GalleryItem } from "@/lib/types";
 
 import AdminSaveButton from "./AdminSaveButton";
+import ConfirmSubmitButton from "./ConfirmSubmitButton";
 import {
   addDetailEntry,
   addGalleryItem,
@@ -25,8 +26,9 @@ import SavedToast from "./SavedToast";
 export const dynamic = "force-dynamic";
 
 type AdminPageProps = {
-  searchParams?: {
+  searchParams: Promise<{
     auth?: string;
+    next?: string;
     saved?: string;
     added?: string;
     deleted?: string;
@@ -36,7 +38,7 @@ type AdminPageProps = {
     gallery_deleted?: string;
     product_added?: string;
     product_deleted?: string;
-  };
+  }>;
 };
 
 const VIDEO_FILE_PATTERN = /\.(mp4|webm|ogg)(\?.*)?$/i;
@@ -115,9 +117,13 @@ function renderGalleryPreview(item: GalleryItem) {
 }
 
 export default async function AdminPage({ searchParams }: AdminPageProps) {
-  const cookieStore = await cookies();
-  const isAuthed = cookieStore.get("charty_admin")?.value === "ok";
-  const authFailed = searchParams?.auth === "0";
+  const params = await searchParams;
+  const isAuthed = await isAdmin();
+  const authFailed = params.auth === "0";
+  const nextPath =
+    params.next?.startsWith("/admin/") && !params.next.startsWith("//")
+      ? params.next
+      : null;
 
   if (!isAuthed) {
     return (
@@ -148,6 +154,9 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
             action={loginAdmin}
             className="rounded-3xl bg-white p-6 shadow-[0_20px_50px_-35px_rgba(15,46,28,0.3)]"
           >
+            {nextPath ? (
+              <input type="hidden" name="redirect_to" value={nextPath} />
+            ) : null}
             <label className="flex flex-col gap-2 text-sm">
               كلمة المرور
               <input
@@ -172,15 +181,15 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
 
   const { settings, stories, gallery, products } = await getDashboardData();
   const details = await loadDetails();
-  const saved = searchParams?.saved === "1";
-  const added = searchParams?.added === "1";
-  const deleted = searchParams?.deleted === "1";
-  const detailAdded = searchParams?.detail_added === "1";
-  const detailDeleted = searchParams?.detail_deleted === "1";
-  const galleryAdded = searchParams?.gallery_added === "1";
-  const galleryDeleted = searchParams?.gallery_deleted === "1";
-  const productAdded = searchParams?.product_added === "1";
-  const productDeleted = searchParams?.product_deleted === "1";
+  const saved = params.saved === "1";
+  const added = params.added === "1";
+  const deleted = params.deleted === "1";
+  const detailAdded = params.detail_added === "1";
+  const detailDeleted = params.detail_deleted === "1";
+  const galleryAdded = params.gallery_added === "1";
+  const galleryDeleted = params.gallery_deleted === "1";
+  const productAdded = params.product_added === "1";
+  const productDeleted = params.product_deleted === "1";
   const updatedTimestamp = Date.parse(settings.updated_at);
   const updatedAt = Number.isNaN(updatedTimestamp)
     ? "—"
@@ -202,7 +211,13 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
               إدخال وتحديث المعلومات
             </h1>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
+            <Link
+              href="/admin/employees"
+              className="rounded-full bg-brand-dark px-4 py-2 text-xs font-semibold text-white"
+            >
+              الموظفون والدوام
+            </Link>
             <Link
               href="/"
               className="text-sm text-brand-dark/70 underline decoration-brand-lime underline-offset-4"
@@ -265,6 +280,17 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
         ) : null}
 
         <form action={updateAdminData} className="grid gap-8">
+          {/* Enter in a field submits via the first button: make that "save", not "add". */}
+          <button
+            type="submit"
+            name="intent"
+            value="save"
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+          >
+            حفظ
+          </button>
           <section className="rounded-3xl bg-white p-6 shadow-[0_20px_50px_-35px_rgba(15,46,28,0.3)]">
             <div className="mb-6">
               <h2 className="font-display text-xl text-brand-dark">
@@ -288,12 +314,20 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
               <label className="flex flex-col gap-2 text-sm">
                 عدد الزوار
                 <input
+                  type="hidden"
+                  name="visitors_count_shown"
+                  value={settings.visitors_count}
+                />
+                <input
                   name="visitors_count"
                   type="number"
                   min="0"
                   defaultValue={settings.visitors_count}
                   className="rounded-xl border border-brand-sand bg-brand-ivory px-4 py-2"
                 />
+                <span className="text-xs text-brand-dark/50">
+                  يُحسب كل زائر مرة واحدة في اليوم.
+                </span>
               </label>
               <label className="flex flex-col gap-2 text-sm">
                 عدد الأقراص المُباعة
@@ -398,13 +432,13 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
                       <span className="text-xs text-brand-dark/60">
                         منتج رقم {product.position}
                       </span>
-                      <button
-                        type="submit"
+                      <ConfirmSubmitButton
                         formAction={deleteProduct.bind(null, product.id)}
+                        confirmMessage={`حذف المنتج «${product.name}»؟`}
                         className="rounded-full border border-red-200 px-3 py-1 text-xs text-red-600 transition hover:bg-red-50"
                       >
                         حذف المنتج
-                      </button>
+                      </ConfirmSubmitButton>
                     </div>
                     <label className="flex flex-col gap-2 text-sm">
                       اسم المنتج
@@ -535,7 +569,15 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
                 </h2>
                 <p className="text-sm text-brand-dark/60">
                   المدخول والتبرع والدعم العيني تظهر في صفحة الداخل، والصرف
-                  يظهر في صفحة الخارج.
+                  يظهر في صفحة الخارج. رواتب الموظفين تُضاف تلقائياً لصفحة
+                  الخارج كبند واحد لكل شهر من{" "}
+                  <Link
+                    href="/admin/employees#payments"
+                    className="underline decoration-brand-lime underline-offset-4"
+                  >
+                    سجل دفعات الرواتب
+                  </Link>
+                  .
                 </p>
               </div>
               <button
@@ -560,13 +602,13 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
                     <span className="text-xs text-brand-dark/60">
                       تاريخ الإضافة: {formatDetailDate(entry.created_at)}
                     </span>
-                    <button
-                      type="submit"
+                    <ConfirmSubmitButton
                       formAction={deleteDetailEntry.bind(null, entry.id)}
+                      confirmMessage={`حذف البند «${entry.description}»؟`}
                       className="rounded-full border border-red-200 px-3 py-1 text-xs text-red-600 transition hover:bg-red-50"
                     >
                       حذف البند
-                    </button>
+                    </ConfirmSubmitButton>
                   </div>
                   <div className="grid gap-3 md:grid-cols-[180px_1fr_180px]">
                     <label className="flex flex-col gap-2 text-sm">
@@ -645,13 +687,13 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
                       <span className="text-xs text-brand-dark/60">
                         قصة رقم {story.position}
                       </span>
-                      <button
-                        type="submit"
+                      <ConfirmSubmitButton
                         formAction={deleteStory.bind(null, story.id)}
+                        confirmMessage={`حذف القصة «${story.title}»؟`}
                         className="rounded-full border border-red-200 px-3 py-1 text-xs text-red-600 transition hover:bg-red-50"
                       >
                         حذف القصة
-                      </button>
+                      </ConfirmSubmitButton>
                     </div>
                     <label className="flex flex-col gap-2 text-sm">
                       عنوان القصة
@@ -717,13 +759,13 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
                       <span className="text-xs text-brand-dark/60">
                         عنصر رقم {item.position}
                       </span>
-                      <button
-                        type="submit"
+                      <ConfirmSubmitButton
                         formAction={deleteGalleryItem.bind(null, item.id)}
+                        confirmMessage={`حذف «${item.title}» من المعرض؟`}
                         className="rounded-full border border-red-200 px-3 py-1 text-xs text-red-600 transition hover:bg-red-50"
                       >
                         حذف العنصر
-                      </button>
+                      </ConfirmSubmitButton>
                     </div>
                     <label className="flex flex-col gap-2 text-sm">
                       العنوان

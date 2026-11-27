@@ -10,12 +10,23 @@ import {
   PutCommand,
 } from "@aws-sdk/lib-dynamodb";
 
+import {
+  WORK_DAYS,
+  isDateOnly,
+  isEmployeeStatus,
+  isMonth,
+  isTime,
+  isWageType,
+} from "./employees";
 import type {
   DetailEntry,
   DetailKind,
+  Employee,
   GalleryItem,
   GalleryMediaType,
+  Payroll,
   Product,
+  SalaryPayment,
   Settings,
   Store,
   Story,
@@ -23,12 +34,17 @@ import type {
 
 const CHARTY_TABLE_NAME = "ChartyTable";
 const STORE_KEY = "STORE";
+// Kept out of the STORE item so wages never load with public pages.
+const PAYROLL_KEY = "EMPLOYEES";
+// Kept out of the STORE item so saving settings can't overwrite visits.
+const VISITORS_KEY = "VISITORS";
 const DETAILS_TABLE_NAME = "ChartyDetailsTable";
 const DETAILS_KEY = "DETAILS";
 
 const projectDataDir = path.join(process.cwd(), "data");
 const projectStorePath = path.join(projectDataDir, "store.json");
 const projectDetailsPath = path.join(projectDataDir, "details.json");
+const projectPayrollPath = path.join(projectDataDir, "payroll.json");
 
 const storeMode =
   process.env.CHARTY_STORE_MODE ??
@@ -523,21 +539,102 @@ export async function loadStore(): Promise<Store> {
     return store;
   }
 
-  const raw = await readStoreItem();
+  const [raw, visitors] = await Promise.all([
+    readStoreItem(),
+    readVisitorsItem(),
+  ]);
   const seed = raw ?? readLocalStoreFile();
   const { store, changed } = normalizeStore(seed);
   if (!raw || changed) {
     await writeStoreItem(store);
   }
+  if (visitors !== null) {
+    store.settings.visitors_count = visitors;
+  }
   return store;
 }
 
+/** Never changes the visitor count; use incrementVisitors / setVisitors for that. */
 export async function saveStore(store: Store) {
   if (isLocalStore) {
-    writeLocalStoreFile(store);
+    const visitors = Number(readLocalStoreFile()?.settings?.visitors_count);
+    writeLocalStoreFile(
+      Number.isFinite(visitors)
+        ? { ...store, settings: { ...store.settings, visitors_count: visitors } }
+        : store,
+    );
     return;
   }
   await writeStoreItem(store);
+}
+
+async function readVisitorsItem(): Promise<number | null> {
+  const response = await docClient.send(
+    new GetCommand({
+      TableName: CHARTY_TABLE_NAME,
+      Key: { pk: VISITORS_KEY },
+      ConsistentRead: true,
+    }),
+  );
+  const count = Number(response.Item?.count);
+  return response.Item && Number.isFinite(count) ? count : null;
+}
+
+function setLocalVisitors(update: (current: number) => number) {
+  const store = readLocalStoreFile();
+  if (!store?.settings) {
+    return;
+  }
+  const current = Number(store.settings.visitors_count);
+  store.settings.visitors_count = update(Number.isFinite(current) ? current : 0);
+  writeLocalStoreFile(store);
+}
+
+export async function incrementVisitors(): Promise<void> {
+  if (isLocalStore) {
+    setLocalVisitors((current) => current + 1);
+    return;
+  }
+
+  // A conditional put (compare-and-swap) instead of UpdateItem keeps the app
+  // on the GetItem/PutItem permissions it has always used.
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const current = await readVisitorsItem();
+    const base = current ?? (await loadStore()).settings.visitors_count;
+    try {
+      await docClient.send(
+        new PutCommand({
+          TableName: CHARTY_TABLE_NAME,
+          Item: { pk: VISITORS_KEY, count: base + 1 },
+          ...(current === null
+            ? { ConditionExpression: "attribute_not_exists(pk)" }
+            : {
+                ConditionExpression: "#count = :current",
+                ExpressionAttributeNames: { "#count": "count" },
+                ExpressionAttributeValues: { ":current": current },
+              }),
+        }),
+      );
+      return;
+    } catch (error) {
+      if ((error as { name?: string }).name !== "ConditionalCheckFailedException") {
+        throw error;
+      }
+    }
+  }
+}
+
+export async function setVisitors(count: number): Promise<void> {
+  if (isLocalStore) {
+    setLocalVisitors(() => count);
+    return;
+  }
+  await docClient.send(
+    new PutCommand({
+      TableName: CHARTY_TABLE_NAME,
+      Item: { pk: VISITORS_KEY, count },
+    }),
+  );
 }
 
 export async function loadDetails(): Promise<DetailEntry[]> {
@@ -565,4 +662,128 @@ export async function saveDetails(entries: DetailEntry[]) {
     return;
   }
   await writeDetailsItem(entries);
+}
+
+function readLocalPayrollFile(): unknown {
+  if (!fs.existsSync(projectPayrollPath)) {
+    return null;
+  }
+  try {
+    return JSON.parse(fs.readFileSync(projectPayrollPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalPayrollFile(payroll: Payroll): void {
+  fs.mkdirSync(projectDataDir, { recursive: true });
+  fs.writeFileSync(
+    projectPayrollPath,
+    JSON.stringify(payroll, null, 2),
+    "utf8",
+  );
+}
+
+async function readPayrollItem(): Promise<unknown> {
+  const response = await docClient.send(
+    new GetCommand({
+      TableName: CHARTY_TABLE_NAME,
+      Key: { pk: PAYROLL_KEY },
+    }),
+  );
+  return response.Item ?? null;
+}
+
+async function writePayrollItem(payroll: Payroll): Promise<void> {
+  await docClient.send(
+    new PutCommand({
+      TableName: CHARTY_TABLE_NAME,
+      Item: {
+        pk: PAYROLL_KEY,
+        employees: payroll.employees,
+        payments: payroll.payments,
+      },
+    }),
+  );
+}
+
+const cleanText = (value: unknown) =>
+  typeof value === "string" ? value.trim() : "";
+
+function objectsOf(input: unknown): Record<string, unknown>[] {
+  return Array.isArray(input)
+    ? input.filter(
+        (raw): raw is Record<string, unknown> =>
+          typeof raw === "object" && raw !== null,
+      )
+    : [];
+}
+
+function normalizePayments(input: unknown): SalaryPayment[] {
+  const nowIso = new Date().toISOString();
+  return objectsOf(input).map((raw, index) => {
+    const id = Number(raw.id);
+    const employeeId = Number(raw.employee_id);
+    const amount = Number(raw.amount);
+    const createdAt = cleanText(raw.created_at);
+    const created = Number.isNaN(Date.parse(createdAt)) ? nowIso : createdAt;
+    const paidOn = isDateOnly(raw.paid_on) ? raw.paid_on : created.slice(0, 10);
+    return {
+      id: Number.isFinite(id) ? id : index + 1,
+      employee_id: Number.isFinite(employeeId) ? employeeId : 0,
+      employee_name: cleanText(raw.employee_name),
+      amount: Number.isFinite(amount) && amount >= 0 ? amount : 0,
+      period: isMonth(raw.period) ? raw.period : paidOn.slice(0, 7),
+      paid_on: paidOn,
+      note: cleanText(raw.note),
+      created_at: created,
+    };
+  });
+}
+
+function normalizeEmployees(input: unknown): Employee[] {
+  const nowIso = new Date().toISOString();
+  const text = cleanText;
+
+  return objectsOf(input)
+    .map((raw, index) => {
+      const id = Number(raw.id);
+      const wage = Number(raw.wage);
+      const days = Array.isArray(raw.work_days) ? raw.work_days : [];
+      const createdAt = text(raw.created_at);
+      return {
+        id: Number.isFinite(id) ? id : index + 1,
+        name: text(raw.name),
+        role: text(raw.role),
+        phone: text(raw.phone),
+        wage: Number.isFinite(wage) && wage >= 0 ? wage : 0,
+        wage_type: isWageType(raw.wage_type) ? raw.wage_type : "monthly",
+        work_days: WORK_DAYS.map((day) => day.value).filter((day) =>
+          days.includes(day),
+        ),
+        start_time: isTime(raw.start_time) ? raw.start_time : "09:00",
+        end_time: isTime(raw.end_time) ? raw.end_time : "17:00",
+        hire_date: isDateOnly(raw.hire_date) ? raw.hire_date : "",
+        status: isEmployeeStatus(raw.status) ? raw.status : "active",
+        notes: text(raw.notes),
+        created_at: Number.isNaN(Date.parse(createdAt)) ? nowIso : createdAt,
+      };
+    });
+}
+
+export async function loadPayroll(): Promise<Payroll> {
+  const raw = isLocalStore ? readLocalPayrollFile() : await readPayrollItem();
+  const item = (raw ?? {}) as { employees?: unknown; payments?: unknown };
+  return {
+    employees: normalizeEmployees(item.employees),
+    payments: normalizePayments(item.payments),
+  };
+}
+
+export async function savePayroll(payroll: Payroll) {
+  if (isLocalStore) {
+    writeLocalPayrollFile(payroll);
+    return;
+  }
+  await writePayrollItem(payroll);
 }
