@@ -1,52 +1,51 @@
 import "server-only";
 
-import { loadDetails, loadPayroll, loadStore } from "./db";
-import { formatMonth } from "./employees";
-import type { DetailEntry } from "./types";
+import { fullChart } from "./accounting/chart";
+import { buildTree, computeState, type TreeNode } from "./accounting/engine";
+import {
+  cashFlow,
+  publicEntries,
+  type CashFlow,
+  type PublicEntry,
+} from "./accounting/public";
+import type { Account, LedgerState } from "./accounting/types";
+import { cached } from "./cache";
+import { loadPublicLedger, loadPublicStore } from "./db";
 
-export async function getDashboardData() {
-  const { settings, stories, gallery, products } = await loadStore();
-  return { settings, stories, gallery, products };
+export type Books = {
+  chart: Account[];
+  state: LedgerState;
+  tree: TreeNode[];
+  /** Newest first. */
+  entries: PublicEntry[];
+  flow: CashFlow;
+};
+
+/** Everything visitors see about the money, worked out once a minute. */
+export function getBooks(): Promise<Books> {
+  return cached("books", async () => {
+    const ledger = await loadPublicLedger();
+    const chart = fullChart(ledger.accounts);
+    const state = computeState(ledger);
+    const entries = publicEntries(ledger);
+    return {
+      chart,
+      state,
+      tree: buildTree(chart, state),
+      entries: [...entries].reverse(),
+      flow: cashFlow(ledger, entries),
+    };
+  });
 }
 
-/**
- * Expenses as shown to visitors: the ledger's expense lines plus one line per
- * month of salaries, so no individual wage is published.
- */
-export async function getPublicExpenses(): Promise<DetailEntry[]> {
-  const [details, { payments }] = await Promise.all([
-    loadDetails(),
-    loadPayroll(),
-  ]);
+export function getSite() {
+  return loadPublicStore();
+}
 
-  const months = new Map<string, { amount: number; lastPaidOn: string }>();
-  for (const payment of payments) {
-    const month = months.get(payment.period) ?? {
-      amount: 0,
-      lastPaidOn: payment.paid_on,
-    };
-    month.amount += payment.amount;
-    if (payment.paid_on > month.lastPaidOn) {
-      month.lastPaidOn = payment.paid_on;
-    }
-    months.set(payment.period, month);
-  }
-
-  const salaryLines: DetailEntry[] = [...months]
-    .filter(([, month]) => month.amount > 0)
-    .map(([period, month]) => ({
-      id: -Number(period.replace("-", "")),
-      kind: "expense",
-      description: `رواتب الموظفين – ${formatMonth(period)}`,
-      amount: month.amount,
-      created_at: new Date(`${month.lastPaidOn}T12:00:00Z`).toISOString(),
-    }));
-
-  return [
-    ...details.filter((entry) => entry.kind === "expense"),
-    ...salaryLines,
-  ].sort(
-    (first, second) =>
-      Date.parse(first.created_at) - Date.parse(second.created_at),
-  );
+/** Pieces sold before the accounting system plus the sales recorded in it. */
+export function piecesSold(
+  product: { id: number; sold: number },
+  state: LedgerState,
+) {
+  return product.sold + (state.stock[product.id]?.sold ?? 0);
 }

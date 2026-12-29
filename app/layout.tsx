@@ -1,20 +1,15 @@
 import type { Metadata, Viewport } from "next";
-import { Noto_Sans_Arabic, Tajawal } from "next/font/google";
+import { Readex_Pro } from "next/font/google";
 import { headers } from "next/headers";
+import SiteFooter from "@/components/SiteFooter";
 import SiteNav from "@/components/SiteNav";
 import VisitTracker from "@/components/VisitTracker";
 import "./globals.css";
 
-const notoSansArabic = Noto_Sans_Arabic({
-  variable: "--font-noto-sans-arabic",
+// One variable font file covers every weight, for headings and text alike.
+const readexPro = Readex_Pro({
+  variable: "--font-readex-pro",
   subsets: ["arabic"],
-  weight: ["400", "500", "700"],
-});
-
-const tajawal = Tajawal({
-  variable: "--font-tajawal",
-  subsets: ["arabic"],
-  weight: ["400", "500", "700"],
 });
 
 const SITE_TITLE = "الإحسان | لوحة الأثر";
@@ -35,7 +30,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
   return {
     metadataBase: new URL(`${protocol}://${host}`),
-    title: SITE_TITLE,
+    title: { default: SITE_TITLE, template: "%s | الإحسان" },
     description: SITE_DESCRIPTION,
     icons: {
       icon: "/ehsan.svg",
@@ -57,7 +52,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export const viewport: Viewport = {
   colorScheme: "only light",
-  themeColor: "#f8f6f2",
+  themeColor: "#0b2416",
 };
 
 export default function RootLayout({
@@ -68,11 +63,12 @@ export default function RootLayout({
   return (
     <html lang="ar" dir="rtl">
       <body
-        className={`${notoSansArabic.variable} ${tajawal.variable} antialiased`}
+        className={`${readexPro.variable} antialiased`}
       >
         <SiteNav />
         <VisitTracker />
         {children}
+        <SiteFooter year={new Date().getFullYear()} />
       </body>
     </html>
   );

@@ -2,28 +2,27 @@
 import Link from "next/link";
 
 import { isAdmin } from "@/lib/auth";
-import { getDashboardData } from "@/lib/data";
-import { loadDetails } from "@/lib/db";
+import { loadStore } from "@/lib/db";
+import { VIDEO_FILE_PATTERN, sizedImage, videoEmbedUrl } from "@/lib/media";
 import type { GalleryItem } from "@/lib/types";
 
+import AdminHeader from "./AdminHeader";
 import AdminSaveButton from "./AdminSaveButton";
 import ConfirmSubmitButton from "./ConfirmSubmitButton";
 import {
-  addDetailEntry,
   addGalleryItem,
   addProduct,
   addStory,
-  deleteDetailEntry,
   deleteGalleryItem,
   deleteProduct,
   deleteStory,
   loginAdmin,
-  logoutAdmin,
   updateAdminData,
 } from "./actions";
 import SavedToast from "./SavedToast";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "محتوى الموقع", robots: { index: false } };
 
 type AdminPageProps = {
   searchParams: Promise<{
@@ -32,8 +31,6 @@ type AdminPageProps = {
     saved?: string;
     added?: string;
     deleted?: string;
-    detail_added?: string;
-    detail_deleted?: string;
     gallery_added?: string;
     gallery_deleted?: string;
     product_added?: string;
@@ -41,40 +38,10 @@ type AdminPageProps = {
   }>;
 };
 
-const VIDEO_FILE_PATTERN = /\.(mp4|webm|ogg)(\?.*)?$/i;
-
-function getVideoEmbedUrl(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname.replace(/^www\./, "");
-    if (host === "youtube.com" || host === "m.youtube.com") {
-      if (parsed.pathname.startsWith("/embed/")) {
-        return url;
-      }
-      const id = parsed.searchParams.get("v");
-      return id ? `https://www.youtube.com/embed/${id}` : null;
-    }
-    if (host === "youtu.be") {
-      const id = parsed.pathname.split("/").filter(Boolean)[0];
-      return id ? `https://www.youtube.com/embed/${id}` : null;
-    }
-    if (host === "vimeo.com") {
-      const id = parsed.pathname.split("/").filter(Boolean)[0];
-      return id ? `https://player.vimeo.com/video/${id}` : null;
-    }
-    if (host === "player.vimeo.com" && parsed.pathname.startsWith("/video/")) {
-      return url;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
 function renderGalleryPreview(item: GalleryItem) {
   const mediaUrl = item.media_url || "/place.png";
   if (item.media_type === "video") {
-    const embedUrl = getVideoEmbedUrl(mediaUrl);
+    const embedUrl = videoEmbedUrl(mediaUrl);
     if (embedUrl) {
       return (
         <iframe
@@ -108,7 +75,7 @@ function renderGalleryPreview(item: GalleryItem) {
 
   return (
     <img
-      src={mediaUrl}
+      src={sizedImage(mediaUrl, 640)}
       alt={item.title}
       className="h-32 w-full rounded-xl object-cover"
       loading="lazy"
@@ -132,7 +99,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
           <div className="mx-auto flex max-w-5xl flex-col gap-4 px-6 py-8 md:flex-row md:items-center md:justify-between">
             <div>
               <p className="text-sm text-brand-dark/60">لوحة الإدارة</p>
-              <h1 className="font-display text-2xl text-brand-dark">
+              <h1 className="text-2xl font-bold text-brand-dark">
                 تسجيل الدخول
               </h1>
             </div>
@@ -179,13 +146,10 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
     );
   }
 
-  const { settings, stories, gallery, products } = await getDashboardData();
-  const details = await loadDetails();
+  const { settings, stories, gallery, products } = await loadStore();
   const saved = params.saved === "1";
   const added = params.added === "1";
   const deleted = params.deleted === "1";
-  const detailAdded = params.detail_added === "1";
-  const detailDeleted = params.detail_deleted === "1";
   const galleryAdded = params.gallery_added === "1";
   const galleryDeleted = params.gallery_deleted === "1";
   const productAdded = params.product_added === "1";
@@ -194,47 +158,13 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
   const updatedAt = Number.isNaN(updatedTimestamp)
     ? "—"
     : new Date(updatedTimestamp).toLocaleString("ar-SA");
-  const formatDetailDate = (value: string) => {
-    const timestamp = Date.parse(value);
-    return Number.isNaN(timestamp)
-      ? "—"
-      : new Date(timestamp).toLocaleDateString("ar-SA");
-  };
-
   return (
     <div className="min-h-screen bg-app-background text-app-foreground">
-      <header className="border-b border-brand-dark/10 bg-white/90 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-6 py-8 md:flex-row md:items-center md:justify-between">
-          <div>
-            <p className="text-sm text-brand-dark/60">لوحة الإدارة</p>
-            <h1 className="font-display text-2xl text-brand-dark">
-              إدخال وتحديث المعلومات
-            </h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <Link
-              href="/admin/employees"
-              className="rounded-full bg-brand-dark px-4 py-2 text-xs font-semibold text-white"
-            >
-              الموظفون والدوام
-            </Link>
-            <Link
-              href="/"
-              className="text-sm text-brand-dark/70 underline decoration-brand-lime underline-offset-4"
-            >
-              العودة للواجهة الرئيسية
-            </Link>
-            <form action={logoutAdmin}>
-              <button
-                type="submit"
-                className="rounded-full border border-brand-dark/10 px-4 py-2 text-xs text-brand-dark"
-              >
-                تسجيل الخروج
-              </button>
-            </form>
-          </div>
-        </div>
-      </header>
+      <AdminHeader
+        current="/admin"
+        title="محتوى الموقع"
+        intro="الأرقام والمنتجات ونقاط البيع والصور التي يراها الزوار."
+      />
 
       <main className="mx-auto flex max-w-5xl flex-col gap-8 px-6 py-10">
         <SavedToast show={saved} message="تم حفظ البيانات بنجاح." />
@@ -246,16 +176,6 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
         {deleted ? (
           <div className="rounded-2xl border border-brand-sand bg-brand-ivory px-4 py-3 text-sm text-brand-dark">
             تم حذف القصة بنجاح.
-          </div>
-        ) : null}
-        {detailAdded ? (
-          <div className="rounded-2xl border border-brand-lime/40 bg-brand-lime/10 px-4 py-3 text-sm text-brand-dark">
-            تمت إضافة بند جديد.
-          </div>
-        ) : null}
-        {detailDeleted ? (
-          <div className="rounded-2xl border border-brand-sand bg-brand-ivory px-4 py-3 text-sm text-brand-dark">
-            تم حذف البند.
           </div>
         ) : null}
         {galleryAdded ? (
@@ -293,24 +213,21 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
           </button>
           <section className="rounded-3xl bg-white p-6 shadow-[0_20px_50px_-35px_rgba(15,46,28,0.3)]">
             <div className="mb-6">
-              <h2 className="font-display text-xl text-brand-dark">
+              <h2 className="text-xl font-bold text-brand-dark">
                 لوحة العدادات الحية
               </h2>
               <p className="text-sm text-brand-dark/60">
-                حدّث الأرقام الأساسية التي تظهر للزوار مباشرةً.
+                الرصيد والمبيعات تُحسب تلقائياً من{" "}
+                <Link
+                  href="/admin/accounting"
+                  className="font-medium underline underline-offset-4"
+                >
+                  المحاسبة
+                </Link>
+                .
               </p>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
-              <label className="flex flex-col gap-2 text-sm">
-                الرصيد
-                <input
-                  name="total_surplus"
-                  type="number"
-                  min="0"
-                  defaultValue={settings.total_surplus}
-                  className="rounded-xl border border-brand-sand bg-brand-ivory px-4 py-2"
-                />
-              </label>
               <label className="flex flex-col gap-2 text-sm">
                 عدد الزوار
                 <input
@@ -328,16 +245,6 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
                 <span className="text-xs text-brand-dark/50">
                   يُحسب كل زائر مرة واحدة في اليوم.
                 </span>
-              </label>
-              <label className="flex flex-col gap-2 text-sm">
-                عدد الأقراص المُباعة
-                <input
-                  name="disks_sold"
-                  type="number"
-                  min="0"
-                  defaultValue={settings.disks_sold}
-                  className="rounded-xl border border-brand-sand bg-brand-ivory px-4 py-2"
-                />
               </label>
               <label className="flex flex-col gap-2 text-sm">
                 العائلات المستفيدة
@@ -363,42 +270,9 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
           </section>
 
           <section className="rounded-3xl bg-white p-6 shadow-[0_20px_50px_-35px_rgba(15,46,28,0.3)]">
-            <div className="mb-6">
-              <h2 className="font-display text-xl text-brand-dark">
-                الشفافية المالية
-              </h2>
-              <p className="text-sm text-brand-dark/60">
-                أدخل سعر المنتج وقيمة الأثر من كل قطعة لدعم مشاريع العائلات.
-              </p>
-            </div>
-            <div className="grid gap-4 md:grid-cols-2">
-              <label className="flex flex-col gap-2 text-sm">
-                سعر المنتج (سعر ثابت ومدروس لكل قطعة)
-                <input
-                  name="base_price"
-                  type="number"
-                  min="0"
-                  defaultValue={settings.base_price}
-                  className="rounded-xl border border-brand-sand bg-brand-ivory px-4 py-2"
-                />
-              </label>
-              <label className="flex flex-col gap-2 text-sm">
-                قيمة الأثر من هذا المنتج (تذهب بالكامل لتمويل مشاريع العائلات)
-                <input
-                  name="extra_price"
-                  type="number"
-                  min="0"
-                  defaultValue={settings.extra_price}
-                  className="rounded-xl border border-brand-sand bg-brand-ivory px-4 py-2"
-                />
-              </label>
-            </div>
-          </section>
-
-          <section className="rounded-3xl bg-white p-6 shadow-[0_20px_50px_-35px_rgba(15,46,28,0.3)]">
             <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div>
-                <h2 className="font-display text-xl text-brand-dark">
+                <h2 className="text-xl font-bold text-brand-dark">
                   المنتجات
                 </h2>
                 <p className="text-sm text-brand-dark/60">
@@ -422,7 +296,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
                 >
                   <input type="hidden" name="product_id" value={product.id} />
                   <img
-                    src={product.image_url || "/place.png"}
+                    src={sizedImage(product.image_url || "/place.png", 640)}
                     alt={product.name}
                     className="h-32 w-full rounded-xl object-cover"
                     loading="lazy"
@@ -470,7 +344,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
                         />
                       </label>
                       <label className="flex flex-col gap-2 text-sm">
-                        عدد القطع المباعة
+                        قطع بيعت قبل نظام المحاسبة
                         <input
                           name={`product_sold_${product.id}`}
                           type="number"
@@ -497,7 +371,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
 
           <section className="rounded-3xl bg-white p-6 shadow-[0_20px_50px_-35px_rgba(15,46,28,0.3)]">
             <div className="mb-6">
-              <h2 className="font-display text-xl text-brand-dark">
+              <h2 className="text-xl font-bold text-brand-dark">
                 شريط حالة المشروع القادم
               </h2>
               <p className="text-sm text-brand-dark/60">
@@ -540,7 +414,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
 
           <section className="rounded-3xl bg-white p-6 shadow-[0_20px_50px_-35px_rgba(15,46,28,0.3)]">
             <div className="mb-6">
-              <h2 className="font-display text-xl text-brand-dark">نقاط البيع</h2>
+              <h2 className="text-xl font-bold text-brand-dark">نقاط البيع</h2>
               <p className="text-sm text-brand-dark/60">
                 أضف كل نقطة بيع في سطر مستقل لتظهر للزوار في صفحة نقاط البيع.
                 لإضافة رقم هاتف للاتصال المباشر، اكتب علامة | بعد اسم النقطة ثم
@@ -564,98 +438,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
           <section className="rounded-3xl bg-white p-6 shadow-[0_20px_50px_-35px_rgba(15,46,28,0.3)]">
             <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div>
-                <h2 className="font-display text-xl text-brand-dark">
-                  بنود المدخلات والمخرجات
-                </h2>
-                <p className="text-sm text-brand-dark/60">
-                  المدخول والتبرع والدعم العيني تظهر في صفحة الداخل، والصرف
-                  يظهر في صفحة الخارج. رواتب الموظفين تُضاف تلقائياً لصفحة
-                  الخارج كبند واحد لكل شهر من{" "}
-                  <Link
-                    href="/admin/employees#payments"
-                    className="underline decoration-brand-lime underline-offset-4"
-                  >
-                    سجل دفعات الرواتب
-                  </Link>
-                  .
-                </p>
-              </div>
-              <button
-                type="submit"
-                formAction={addDetailEntry}
-                className="rounded-full border border-brand-dark/10 bg-brand-white px-4 py-2 text-sm text-brand-dark shadow-sm"
-              >
-                إضافة بند جديد
-              </button>
-            </div>
-            <div className="grid gap-6">
-              {details.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="grid gap-4 rounded-2xl border border-brand-sand bg-brand-ivory p-4"
-                >
-                  <input type="hidden" name="detail_id" value={entry.id} />
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-brand-dark/60">
-                      رقم البند: {entry.id}
-                    </span>
-                    <span className="text-xs text-brand-dark/60">
-                      تاريخ الإضافة: {formatDetailDate(entry.created_at)}
-                    </span>
-                    <ConfirmSubmitButton
-                      formAction={deleteDetailEntry.bind(null, entry.id)}
-                      confirmMessage={`حذف البند «${entry.description}»؟`}
-                      className="rounded-full border border-red-200 px-3 py-1 text-xs text-red-600 transition hover:bg-red-50"
-                    >
-                      حذف البند
-                    </ConfirmSubmitButton>
-                  </div>
-                  <div className="grid gap-3 md:grid-cols-[180px_1fr_180px]">
-                    <label className="flex flex-col gap-2 text-sm">
-                      النوع
-                      <select
-                        name={`detail_kind_${entry.id}`}
-                        defaultValue={entry.kind}
-                        className="rounded-xl border border-brand-sand bg-white px-4 py-2"
-                      >
-                        <option value="income">مدخول</option>
-                        <option value="donation">تبرع</option>
-                        <option value="expense">صرف</option>
-                        <option value="in-kind">دعم عيني</option>
-                      </select>
-                    </label>
-                    <label className="flex flex-col gap-2 text-sm">
-                      الوصف
-                      <input
-                        name={`detail_description_${entry.id}`}
-                        type="text"
-                        defaultValue={entry.description}
-                        className="rounded-xl border border-brand-sand bg-white px-4 py-2"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-2 text-sm">
-                      القيمة (ليرة)
-                      <input
-                        name={`detail_amount_${entry.id}`}
-                        type="number"
-                        min="0"
-                        defaultValue={entry.amount ?? ""}
-                        className="rounded-xl border border-brand-sand bg-white px-4 py-2"
-                      />
-                    </label>
-                  </div>
-                  <p className="text-xs text-brand-dark/60">
-                    اترك القيمة فارغة للمساهمات العينية.
-                  </p>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="rounded-3xl bg-white p-6 shadow-[0_20px_50px_-35px_rgba(15,46,28,0.3)]">
-            <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-              <div>
-                <h2 className="font-display text-xl text-brand-dark">
+                <h2 className="text-xl font-bold text-brand-dark">
                   قصص النجاح
                 </h2>
                 <p className="text-sm text-brand-dark/60">
@@ -678,7 +461,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
                 >
                   <input type="hidden" name="story_id" value={story.id} />
                   <img
-                    src={story.image_url || "/place.png"}
+                    src={sizedImage(story.image_url || "/place.png", 640)}
                     alt="صورة مؤقتة"
                     className="h-32 w-full rounded-xl object-cover"
                   />
@@ -731,7 +514,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
           <section className="rounded-3xl bg-white p-6 shadow-[0_20px_50px_-35px_rgba(15,46,28,0.3)]">
             <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div>
-                <h2 className="font-display text-xl text-brand-dark">
+                <h2 className="text-xl font-bold text-brand-dark">
                   معرض الصور والفيديو
                 </h2>
                 <p className="text-sm text-brand-dark/60">

@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { test } from "node:test";
+import { gzipSync } from "node:zlib";
+
+import { ledgerWorkbook } from "../lib/accounting/export";
+import {
+  addEntry,
+  buildTree,
+  computeState,
+  emptyLedger,
+  openResults,
+  openSurplus,
+  reverseEntry,
+} from "../lib/accounting/engine";
+import { fullChart } from "../lib/accounting/chart";
+import {
+  OPERATIONS,
+  buildOperation,
+  type OperationId,
+  type Values,
+} from "../lib/accounting/operations";
+import { operationContext } from "../lib/accounting/context";
+import { cashFlow, publicEntries } from "../lib/accounting/public";
+import { seedLedger } from "../lib/accounting/seed";
+import type { Ledger } from "../lib/accounting/types";
+import { formatMonth } from "../lib/employees";
+import { parseNumber } from "../lib/format";
+
+const TODAY = "2026-12-29";
+const PRODUCTS = [
+  { id: 1, name: "قرص المحبة", price: 90 },
+  { id: 3, name: "بسكويت", price: 75 },
+];
+
+function run(ledger: Ledger, id: OperationId, values: Values): Ledger {
+  const context = operationContext(ledger, PRODUCTS, TODAY);
+  return addEntry(ledger, buildOperation(context, id, { date: TODAY, ...values })).ledger;
+}
+
+function checkBalanced(ledger: Ledger) {
+  const state = computeState(ledger);
+  const total = Object.values(state.balances).reduce((sum, value) => sum + value, 0);
+  assert.ok(Math.abs(total) < 0.005, `trial balance is off by ${total}`);
+  const tree = buildTree(fullChart(ledger.accounts), state);
+  const [assets, liabilities, equity] = tree.map((node) => node.balance);
+  assert.ok(
+    Math.abs(assets - liabilities - equity - openSurplus(state)) < 0.005,
+    "assets = liabilities + net assets",
+  );
+  return state;
+}
+
+const balance = (ledger: Ledger, code: string) => checkBalanced(ledger).balances[code] ?? 0;
+
+/** The example drawn on the accountant's sheet. */
+function sheetExample(): Ledger {
+  let ledger = emptyLedger();
+  ledger = run(ledger, "donation_cash", { amount: "20000" });
+  ledger = run(ledger, "buy_equipment", { amount: "10000", detail: "فرن", pay: "cash" });
+  ledger = run(ledger, "buy_materials", { what: "raw", amount: "600", pay: "cash" });
+  ledger = run(ledger, "start_batch", {
+    product: "1",
+    name: "عيار ١",
+    raw: "600",
+    wages: "200",
+    wages_from: "cash",
+    wear: "50",
+  });
+  ledger = run(ledger, "finish_batch", { batch: "1", qty: "100" });
+  return ledger;
+}
+
+test("the accountant's example: 600 + 200 + 50 becomes 850 of finished goods, sold for 1200", () => {
+  let ledger = sheetExample();
+  assert.equal(balance(ledger, "1310"), 0);
+  assert.equal(balance(ledger, "1330"), 0);
+  assert.equal(balance(ledger, "1340"), 850);
+  assert.equal(balance(ledger, "1590"), -50);
+
+  ledger = run(ledger, "sell", { product: "1", qty: "100", price: "12", pay: "credit", party: "نقطة سرية" });
+  assert.equal(balance(ledger, "1200"), 1200);
+  assert.equal(balance(ledger, "4100"), -1200);
+  assert.equal(balance(ledger, "5400"), 850);
+  assert.equal(balance(ledger, "1340"), 0);
+  assert.equal(computeState(ledger).stock["1"].sold, 100);
+
+  ledger = run(ledger, "collect", { amount: "1200", party: "نقطة سرية" });
+  assert.equal(balance(ledger, "1200"), 0);
+  assert.equal(balance(ledger, "1100"), 20000 - 10000 - 600 - 200 + 1200);
+});
+
+test("every guided operation builds a balanced entry", () => {
+  let ledger = sheetExample();
+  const done = new Set<string>();
+  const step = (id: OperationId, values: Values) => {
+    ledger = run(ledger, id, values);
+    checkBalanced(ledger);
+    done.add(id);
+  };
+  for (const id of ["donation_cash", "buy_equipment", "buy_materials", "start_batch", "finish_batch"]) done.add(id);
+  step("buy_materials", { what: "packaging", amount: "٣٠٠", pay: "credit", party: "مورد" });
+  step("pay_supplier", { amount: "100", party: "مورد" });
+  step("start_batch", { product: "3", packaging: "50", wages: "70", wages_from: "due" });
+  step("add_batch_cost", { batch: "2", packaging: "30" });
+  assert.equal(balance(ledger, "2200"), -70);
+  assert.equal(computeState(ledger).batches[1].cost, 150);
+  step("sell", { product: "1", qty: "3", price: "90", pay: "credit", party: "س" });
+  step("collect", { amount: "270", party: "س" });
+  step("spoil_stock", { what: "product", product: "1", qty: "7" });
+  step("spoil_stock", { what: "packaging", amount: "20" });
+  step("give_products", { product: "1", qty: "10" });
+  step("donation_in_kind", { what: "raw", detail: "سمن", amount: "400" });
+  step("donation_in_kind", { what: "service", detail: "توصيل" });
+  step("charity", { amount: "150", detail: "مساعدة" });
+  step("pay_expense", { what: "printing", amount: "40" });
+  step("opening_stock", { what: "product", product: "3", qty: "20", amount: "900" });
+  step("count_cash", { actual: "9000", reason: "sales" });
+  assert.equal(balance(ledger, "1100"), 9000);
+  step("count_cash", { actual: "0", reason: "expense" });
+  assert.equal(balance(ledger, "1100"), 0);
+  step("depreciation", { amount: "500" });
+  step("approve_opening", {});
+  assert.equal(balance(ledger, "3900"), 0);
+  step("close_year", { year: "2026" });
+  assert.deepEqual(OPERATIONS.map((item) => item.id).filter((id) => !done.has(id)), []);
+
+  const state = checkBalanced(ledger);
+  assert.equal(openSurplus(state), 0);
+  assert.deepEqual(openResults(ledger, 2026), {});
+  assert.ok(state.activity["4100"] < 0, "lifetime sales survive the closing");
+  assert.throws(() => run(ledger, "donation_cash", { amount: "5" }), /مقفلة/);
+
+  // Undoing the closing opens the year again.
+  const closing = ledger.entries.at(-1)!;
+  ledger = reverseEntry(ledger, closing.id, "2027-01-05").ledger;
+  checkBalanced(ledger);
+  run(ledger, "donation_cash", { amount: "5" });
+});
+
+test("mistakes are refused with a clear reason", () => {
+  const ledger = sheetExample();
+  const refuse = (id: OperationId, values: Values, reason: RegExp) =>
+    assert.throws(() => run(ledger, id, values), reason);
+  refuse("sell", { product: "1", qty: "101", price: "12", pay: "cash" }, /الموجود/);
+  refuse("sell", { product: "3", qty: "1", price: "12", pay: "cash" }, /لا توجد قطع/);
+  refuse("sell", { product: "1", qty: "1.5", price: "12", pay: "cash" }, /صحيحاً/);
+  refuse("sell", { product: "1", qty: "1", price: "12", pay: "credit" }, /اسم الزبون/);
+  refuse("start_batch", { product: "1", raw: "1" }, /المواد الأولية/);
+  refuse("start_batch", { product: "1" }, /تكلفة واحدة/);
+  refuse("charity", { amount: "999999", detail: "x" }, /الصندوق لا يكفي/);
+  refuse("depreciation", { amount: "9951" }, /الإهلاك/);
+  refuse("donation_cash", { amount: "abc" }, /رقم/);
+  refuse("donation_cash", { amount: "-5" }, /رقم/);
+  const manual = (lines: { account: string; debit: number; credit: number }[]) => () =>
+    addEntry(ledger, { draft: { date: TODAY, memo: "x", kind: "manual", lines } });
+  assert.throws(manual([{ account: "1100", debit: 5, credit: 0 }, { account: "4100", debit: 0, credit: 4 }]), /غير متوازن/);
+  assert.throws(manual([{ account: "1", debit: 5, credit: 0 }, { account: "4100", debit: 0, credit: 5 }]), /لا يُسجَّل/);
+  assert.throws(manual([{ account: "1100", debit: 5, credit: 5 }, { account: "4100", debit: 5, credit: 5 }]), /إما مدين/);
+});
+
+test("reversing restores every balance and respects what came after", () => {
+  const start = sheetExample();
+  const before = computeState(start);
+  const sold = run(start, "sell", { product: "1", qty: "40", price: "12", pay: "cash" });
+  assert.throws(() => reverseEntry(sold, 5, TODAY), /لا يكفي|لا تكفي/, "cannot undo a batch already sold");
+  const undone = reverseEntry(sold, 6, TODAY).ledger;
+  const after = checkBalanced(undone);
+  for (const code of new Set([...Object.keys(before.balances), ...Object.keys(after.balances)])) {
+    assert.equal(after.balances[code] ?? 0, before.balances[code] ?? 0, code);
+  }
+  assert.deepEqual(after.stock["1"], { qty: 100, cost: 850, sold: 0 });
+  assert.throws(() => reverseEntry(undone, 6, TODAY), /معكوس/);
+  assert.throws(() => reverseEntry(undone, 7, TODAY), /تصحيح/);
+  // A finished batch's costs are locked until the batch is reopened.
+  assert.throws(() => reverseEntry(start, 4, TODAY), /منتهٍ|تكلفة/);
+  const reopened = reverseEntry(start, 5, TODAY).ledger;
+  assert.equal(computeState(reopened).batches[0].status, "open");
+  const cancelled = reverseEntry(reopened, 4, TODAY).ledger;
+  assert.equal(computeState(cancelled).batches[0].status, "cancelled");
+  assert.equal(balance(cancelled, "1310"), 600);
+});
+
+test("a retried save is recorded once", () => {
+  const built = { draft: { date: TODAY, memo: "x", kind: "manual" as const, key: "abc", lines: [
+    { account: "1100", debit: 5, credit: 0 },
+    { account: "4210", debit: 0, credit: 5 },
+  ] } };
+  const once = addEntry(emptyLedger(), built).ledger;
+  assert.equal(addEntry(once, built).ledger, once);
+});
+
+const LIVE_LIKE = seedLedger(
+  [
+    { id: 1, kind: "income", description: "تبرع فاعل خير ١", amount: 10000, created_at: "2026-01-11T00:11:13.690Z" },
+    { id: 2, kind: "expense", description: "فرن وقاعدة", amount: 92000, created_at: "2026-01-11T00:11:13.690Z" },
+    { id: 3, kind: "in-kind", description: "تبرع بأدوات المطبخ", amount: null, created_at: "2026-01-11T00:11:13.690Z" },
+    { id: 4, kind: "income", description: "تبرع فاعل خير ٢", amount: 5000, created_at: "2026-05-26T20:20:12.247Z" },
+    { id: 5, kind: "expense", description: "أدوات مطبخ", amount: 10000, created_at: "2026-06-27T20:57:45.905Z" },
+    { id: 6, kind: "expense", description: "فرن وجرة غاز", amount: 63000, created_at: "2026-12-01T12:59:03.226Z" },
+  ],
+  [
+    { id: 1, employee_id: 1, employee_name: "موظف سري أول", amount: 14500, period: "2026-10", paid_on: "2026-10-28", note: "", created_at: "" },
+    { id: 2, employee_id: 1, employee_name: "موظف سري أول", amount: 10500, period: "2026-11", paid_on: "2026-11-29", note: "", created_at: "" },
+    { id: 3, employee_id: 3, employee_name: "موظف سري ثان", amount: 10500, period: "2026-11", paid_on: "2026-11-29", note: "", created_at: "" },
+    { id: 4, employee_id: 2, employee_name: "موظف سري ثالث", amount: 10000, period: "2026-11", paid_on: "2026-11-29", note: "", created_at: "" },
+  ],
+  165190,
+  formatMonth,
+);
+
+test("old payments move into the books without changing the published figures", () => {
+  assert.equal(LIVE_LIKE.entries.length, 11);
+  assert.equal(balance(LIVE_LIKE, "1100"), 165190);
+  assert.equal(balance(LIVE_LIKE, "1510"), 165000);
+  assert.equal(balance(LIVE_LIKE, "4210"), -15000);
+  assert.equal(balance(LIVE_LIKE, "5400"), 45500);
+  assert.equal(balance(LIVE_LIKE, "3900"), -360690);
+  const flow = cashFlow(LIVE_LIKE, publicEntries(LIVE_LIKE));
+  assert.equal(flow.totalOut, 210500);
+  assert.equal(flow.totalIn - flow.totalOut, 165190);
+});
+
+test("visitors never see names, private notes or single wages", () => {
+  let ledger = run(LIVE_LIKE, "opening_stock", { what: "product", product: "1", qty: "9", amount: "90", note: "ملاحظة سرية" });
+  ledger = run(ledger, "sell", { product: "1", qty: "9", price: "90", pay: "credit", party: "زبون سري", note: "ملاحظة سرية" });
+  ledger = run(ledger, "donation_cash", { amount: "77", party: "متبرع سري" });
+  const seen = JSON.stringify(publicEntries(ledger));
+  assert.ok(!seen.includes("سري"), "private text reached the public journal");
+  assert.ok(!seen.includes("10500"), "a single wage reached the public journal");
+  const november = publicEntries(ledger).find((entry) => entry.id === "أجور 2026-11");
+  assert.equal(november?.cash, -31000);
+
+  // A cancelled salary disappears instead of hinting at one person's pay.
+  const removed = reverseEntry(ledger, ledger.entries.find((e) => e.ref === "salary:1")!.id, TODAY).ledger;
+  assert.ok(!publicEntries(removed).some((entry) => entry.id === "أجور 2026-10"));
+});
+
+test("a cash sale counts once in the money summary", () => {
+  let ledger = sheetExample();
+  ledger = run(ledger, "sell", { product: "1", qty: "10", price: "12", pay: "cash" });
+  const sales = cashFlow(ledger, publicEntries(ledger)).in.find((item) => item.label === "بيع المنتجات");
+  assert.equal(sales?.amount, 120);
+});
+
+test("numbers are read however they are typed", () => {
+  for (const typed of ["1200", "1,200", "١٢٠٠", "١٬٢٠٠", " 1 200 "]) assert.equal(parseNumber(typed), 1200);
+  assert.equal(parseNumber("١٢٫٥"), 12.5);
+  assert.ok(Number.isNaN(parseNumber("")));
+});
+
+test("size and speed with ten thousand entries", () => {
+  const base = sheetExample();
+  const entries = Array.from({ length: 10_000 }, (_, i) => ({
+    ...base.entries[i % base.entries.length],
+    id: i + 1,
+    memo: `بيع ${i} قطعة – قرص المحبة`,
+    kind: "donation_cash" as const,
+    lines: [
+      { account: "1100", debit: 100 + ((i * 7919) % 5000), credit: 0 },
+      { account: "4210", debit: 0, credit: 100 + ((i * 7919) % 5000) },
+    ],
+    batch: undefined, product: undefined, qty: undefined,
+    party: `اسم ${i % 300}`,
+    created_at: new Date(1.7e12 + i * 1e6).toISOString(),
+  }));
+  const big = { ...base, entries };
+  const packed = gzipSync(JSON.stringify(big), { level: 9 }).length;
+  const started = performance.now();
+  computeState(big);
+  const ms = performance.now() - started;
+  console.log(`10,000 entries: ${Math.round(packed / 1024)} KB stored, ${ms.toFixed(0)} ms to total`);
+  assert.ok(ms < 500);
+  assert.ok(packed < 380_000, "ten thousand entries must fit the storage limit");
+});
+
+test("the Excel files are written", () => {
+  let ledger = run(LIVE_LIKE, "buy_materials", { what: "raw", amount: "600", pay: "cash", detail: "طحين & <سمن>" });
+  ledger = run(ledger, "start_batch", { product: "1", raw: "600", wages: "200", wages_from: "due" });
+  ledger = run(ledger, "finish_batch", { batch: "1", qty: "80" });
+  const file = ledgerWorkbook(ledger, TODAY);
+  assert.equal(file.subarray(0, 2).toString(), "PK");
+  if (process.env.XLSX_OUT) {
+    writeFileSync(`${process.env.XLSX_OUT}/public.xlsx`, file);
+    writeFileSync(`${process.env.XLSX_OUT}/admin.xlsx`, ledgerWorkbook(ledger, TODAY, true));
+  }
+});

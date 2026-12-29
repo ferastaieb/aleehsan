@@ -10,18 +10,10 @@ import {
   isAdminPassword,
   requireAdmin,
 } from "@/lib/auth";
-import {
-  loadDetails,
-  loadStore,
-  saveDetails,
-  saveStore,
-  setVisitors,
-} from "@/lib/db";
-import type { DetailEntry, Store } from "@/lib/types";
+import { loadStore, saveStore, setVisitors } from "@/lib/db";
+import type { Store } from "@/lib/types";
 
-type AdminData = { store: Store; details: DetailEntry[] };
-
-const PUBLIC_PATHS = ["/", "/income", "/expenses", "/products", "/partners"];
+const PUBLIC_PATHS = ["/", "/products", "/partners"];
 
 function toNumber(value: FormDataEntryValue | null, fallback = 0) {
   const parsed = Number(value);
@@ -34,36 +26,6 @@ function toText(value: FormDataEntryValue | null, fallback = "") {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : fallback;
-}
-
-function toNullableNumber(
-  value: FormDataEntryValue | null,
-  fallback: number | null,
-) {
-  if (value === null || typeof value !== "string") {
-    return fallback;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function toDetailKind(
-  value: FormDataEntryValue | null,
-  fallback: "income" | "donation" | "expense" | "in-kind",
-) {
-  if (
-    value === "income" ||
-    value === "donation" ||
-    value === "expense" ||
-    value === "in-kind"
-  ) {
-    return value;
-  }
-  return fallback;
 }
 
 function toGalleryType(
@@ -151,14 +113,12 @@ export async function logoutAdmin() {
 
 // Every admin button submits the whole form, so add and delete apply the
 // on-screen edits as well instead of silently discarding them.
-async function loadWithFormEdits(formData: FormData): Promise<AdminData> {
-  const [store, details] = await Promise.all([loadStore(), loadDetails()]);
+async function loadWithFormEdits(formData: FormData): Promise<Store> {
+  const store = await loadStore();
   const settings = store.settings;
 
   store.settings = {
     ...settings,
-    total_surplus: toNumber(formData.get("total_surplus"), settings.total_surplus),
-    disks_sold: toNumber(formData.get("disks_sold"), settings.disks_sold),
     families_supported: toNumber(
       formData.get("families_supported"),
       settings.families_supported,
@@ -167,8 +127,6 @@ async function loadWithFormEdits(formData: FormData): Promise<AdminData> {
       formData.get("projects_launched"),
       settings.projects_launched,
     ),
-    base_price: toNumber(formData.get("base_price"), settings.base_price),
-    extra_price: toNumber(formData.get("extra_price"), settings.extra_price),
     project_title:
       toText(formData.get("project_title"), settings.project_title) ||
       "مشروع جديد قيد الإطلاق",
@@ -259,30 +217,11 @@ async function loadWithFormEdits(formData: FormData): Promise<AdminData> {
     };
   });
 
-  const detailIds = idsFrom(formData, "detail_id");
-  const nextDetails = details.map((entry) => {
-    if (!detailIds.has(entry.id)) {
-      return entry;
-    }
-    return {
-      ...entry,
-      description: toText(
-        formData.get(`detail_description_${entry.id}`),
-        entry.description,
-      ),
-      kind: toDetailKind(formData.get(`detail_kind_${entry.id}`), entry.kind),
-      amount: toNullableNumber(
-        formData.get(`detail_amount_${entry.id}`),
-        entry.amount,
-      ),
-    };
-  });
-
-  return { store, details: nextDetails };
+  return store;
 }
 
-async function saveAdminData({ store, details }: AdminData, formData: FormData) {
-  await Promise.all([saveStore(store), saveDetails(details)]);
+async function saveAdminData(store: Store, formData: FormData) {
+  await saveStore(store);
 
   // Only write the visitor count when the admin actually changed it, so
   // visits recorded while the page was open are kept.
@@ -311,9 +250,9 @@ export async function updateAdminData(formData: FormData) {
 
 export async function addProduct(formData: FormData) {
   await requireAdmin();
-  const data = await loadWithFormEdits(formData);
-  const { id, position } = nextIdAndPosition(data.store.products);
-  data.store.products.push({
+  const store = await loadWithFormEdits(formData);
+  const { id, position } = nextIdAndPosition(store.products);
+  store.products.push({
     id,
     name: "منتج جديد",
     description: "تفاصيل المنتج ستضاف قريباً.",
@@ -322,46 +261,46 @@ export async function addProduct(formData: FormData) {
     sold: 0,
     position,
   });
-  await saveAdminData(data, formData);
+  await saveAdminData(store, formData);
   redirect("/admin?product_added=1");
 }
 
 export async function deleteProduct(productId: number, formData: FormData) {
   await requireAdmin();
-  const data = await loadWithFormEdits(formData);
-  data.store.products = withoutItem(data.store.products, productId);
-  await saveAdminData(data, formData);
+  const store = await loadWithFormEdits(formData);
+  store.products = withoutItem(store.products, productId);
+  await saveAdminData(store, formData);
   redirect("/admin?product_deleted=1");
 }
 
 export async function addStory(formData: FormData) {
   await requireAdmin();
-  const data = await loadWithFormEdits(formData);
-  const { id, position } = nextIdAndPosition(data.store.stories);
-  data.store.stories.push({
+  const store = await loadWithFormEdits(formData);
+  const { id, position } = nextIdAndPosition(store.stories);
+  store.stories.push({
     id,
     title: "قصة جديدة",
     description: "تفاصيل المشروع ستضاف قريباً.",
     image_url: "/place.png",
     position,
   });
-  await saveAdminData(data, formData);
+  await saveAdminData(store, formData);
   redirect("/admin?added=1");
 }
 
 export async function deleteStory(storyId: number, formData: FormData) {
   await requireAdmin();
-  const data = await loadWithFormEdits(formData);
-  data.store.stories = withoutItem(data.store.stories, storyId);
-  await saveAdminData(data, formData);
+  const store = await loadWithFormEdits(formData);
+  store.stories = withoutItem(store.stories, storyId);
+  await saveAdminData(store, formData);
   redirect("/admin?deleted=1");
 }
 
 export async function addGalleryItem(formData: FormData) {
   await requireAdmin();
-  const data = await loadWithFormEdits(formData);
-  const { id, position } = nextIdAndPosition(data.store.gallery);
-  data.store.gallery.push({
+  const store = await loadWithFormEdits(formData);
+  const { id, position } = nextIdAndPosition(store.gallery);
+  store.gallery.push({
     id,
     title: "عنصر معرض جديد",
     description: "تفاصيل المعرض ستضاف قريباً.",
@@ -369,36 +308,14 @@ export async function addGalleryItem(formData: FormData) {
     media_type: "image",
     position,
   });
-  await saveAdminData(data, formData);
+  await saveAdminData(store, formData);
   redirect("/admin?gallery_added=1");
 }
 
 export async function deleteGalleryItem(itemId: number, formData: FormData) {
   await requireAdmin();
-  const data = await loadWithFormEdits(formData);
-  data.store.gallery = withoutItem(data.store.gallery, itemId);
-  await saveAdminData(data, formData);
+  const store = await loadWithFormEdits(formData);
+  store.gallery = withoutItem(store.gallery, itemId);
+  await saveAdminData(store, formData);
   redirect("/admin?gallery_deleted=1");
-}
-
-export async function addDetailEntry(formData: FormData) {
-  await requireAdmin();
-  const data = await loadWithFormEdits(formData);
-  data.details.push({
-    id: data.details.reduce((maxId, entry) => Math.max(maxId, entry.id), 0) + 1,
-    kind: "income",
-    description: "بند جديد",
-    amount: null,
-    created_at: new Date().toISOString(),
-  });
-  await saveAdminData(data, formData);
-  redirect("/admin?detail_added=1");
-}
-
-export async function deleteDetailEntry(detailId: number, formData: FormData) {
-  await requireAdmin();
-  const data = await loadWithFormEdits(formData);
-  data.details = data.details.filter((entry) => entry.id !== detailId);
-  await saveAdminData(data, formData);
-  redirect("/admin?detail_deleted=1");
 }

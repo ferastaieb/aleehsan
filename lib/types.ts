@@ -70,6 +70,8 @@ export type Employee = {
   id: number;
   name: string;
   role: string;
+  /** Decides whether wages are a production cost or an administrative one. */
+  work_area: "production" | "admin";
   phone: string;
   wage: number;
   wage_type: WageType;

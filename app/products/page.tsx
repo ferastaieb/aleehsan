@@ -1,98 +1,66 @@
 /* eslint-disable @next/next/no-img-element */
-import { getDashboardData } from "@/lib/data";
+import type { Metadata } from "next";
+import Link from "next/link";
+
+import PageHeader from "@/components/PageHeader";
+import StampDisc from "@/components/StampDisc";
+import { getBooks, getSite, piecesSold } from "@/lib/data";
+import { formatMoney, formatPieces } from "@/lib/format";
+import { sizedImage } from "@/lib/media";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "المنتجات" };
 
 export default async function ProductsPage() {
-  const { products } = await getDashboardData();
-  const formatter = new Intl.NumberFormat("ar-SA");
-  const formatMoney = (value: number) => `${formatter.format(value)} ليرة`;
-
-  const totalSold = products.reduce((total, product) => total + product.sold, 0);
+  const [{ products }, { state }] = await Promise.all([getSite(), getBooks()]);
 
   return (
-    <div className="min-h-screen bg-app-background text-app-foreground">
-      <header className="border-b border-brand-dark/10 bg-white/90 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-6 py-10">
-          <p className="text-sm text-brand-dark/60">منتجات المبادرة</p>
-          <h1 className="font-display text-3xl text-brand-dark">المنتجات</h1>
-          <p className="max-w-3xl text-sm text-brand-dark/70">
-            منتجات تُصنع بأيدي العائلات المستفيدة، وريعها بالكامل يعود لتشغيلهم
-            ودعم مشاريعهم.
-          </p>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl px-6 py-10">
-        <section className="grid gap-4 md:grid-cols-2">
-          <div className="rounded-2xl border border-brand-sand bg-white p-5 shadow-[0_12px_35px_-25px_rgba(15,46,28,0.35)]">
-            <p className="text-xs text-brand-dark/60">عدد المنتجات</p>
-            <p className="mt-2 font-display text-2xl text-brand-dark tabular-nums">
-              {formatter.format(products.length)}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-brand-sand bg-white p-5 shadow-[0_12px_35px_-25px_rgba(15,46,28,0.35)]">
-            <p className="text-xs text-brand-dark/60">إجمالي القطع المباعة</p>
-            <p className="mt-2 font-display text-2xl text-brand-dark tabular-nums">
-              {formatter.format(totalSold)}
-            </p>
-          </div>
-        </section>
-
-        <section className="mt-10">
-          {products.length === 0 ? (
-            <div className="rounded-3xl border border-brand-sand/50 bg-white/50 p-12 text-center text-brand-dark/60">
-              <p>ستظهر المنتجات هنا عند إضافتها من لوحة الإدارة.</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {products.map((product) => (
-                <div
-                  key={product.id}
-                  className="group overflow-hidden rounded-3xl bg-white shadow-sm transition-all hover:shadow-xl card-lift"
-                >
-                  <div className="aspect-[4/3] w-full overflow-hidden bg-gray-100">
+    <>
+      <PageHeader
+        title="المنتجات"
+        intro="تُصنع بأيدي العائلات المستفيدة، وريعها بالكامل يعود لتشغيلهم ودعم مشاريعهم."
+      />
+      <main className="mx-auto max-w-6xl px-5 py-12 md:px-6">
+        {products.length === 0 ? (
+          <p className="rounded-2xl bg-brand-ivory p-6">ستظهر المنتجات هنا قريباً.</p>
+        ) : (
+          <ul className="grid gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
+            {products.map((product) => (
+              <li key={product.id} className="flex flex-col">
+                <div className="aspect-[4/3] overflow-hidden rounded-2xl bg-brand-dark">
+                  {product.image_url && product.image_url !== "/place.png" ? (
                     <img
-                      src={product.image_url || "/place.png"}
+                      src={sizedImage(product.image_url, 700)}
                       alt={product.name}
-                      className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                      className="h-full w-full object-cover"
                       loading="lazy"
+                      decoding="async"
                     />
-                  </div>
-                  <div className="p-6">
-                    <h2 className="font-display text-xl font-bold text-brand-dark">
-                      {product.name}
-                    </h2>
-                    {product.description ? (
-                      <p className="mt-2 text-sm leading-relaxed text-brand-dark/70">
-                        {product.description}
-                      </p>
-                    ) : null}
-                    <div className="mt-5 grid grid-cols-2 gap-3">
-                      <div className="rounded-2xl bg-brand-lime/15 p-3 text-center ring-1 ring-brand-lime/25">
-                        <p className="text-[11px] text-brand-dark/60">
-                          سعر القطعة
-                        </p>
-                        <p className="mt-1 font-display text-lg font-bold text-brand-dark tabular-nums">
-                          {formatMoney(product.price)}
-                        </p>
-                      </div>
-                      <div className="rounded-2xl bg-brand-gold/15 p-3 text-center ring-1 ring-brand-gold/25">
-                        <p className="text-[11px] text-brand-dark/60">
-                          القطع المباعة
-                        </p>
-                        <p className="mt-1 font-display text-lg font-bold text-brand-dark tabular-nums">
-                          {formatter.format(product.sold)}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
+                  ) : (
+                    <StampDisc className="mx-auto mt-[8%] w-[88%]" />
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
+                <div className="mt-4 flex items-start justify-between gap-4">
+                  <h2 className="text-xl font-bold leading-snug">{product.name}</h2>
+                  <p className="shrink-0 rounded-full bg-brand-lime px-3 py-0.5 text-lg font-bold tabular-nums">
+                    {formatMoney(product.price)}
+                  </p>
+                </div>
+                <p className="mt-2 text-brand-ink/75">{product.description}</p>
+                <p className="mt-2 text-[15px] text-brand-ink/75">
+                  بيع منه {formatPieces(piecesSold(product, state))}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Link
+          href="/partners"
+          className="mt-12 inline-flex min-h-12 items-center rounded-full bg-brand-dark px-6 font-bold text-white"
+        >
+          أين أجدها؟ نقاط البيع
+        </Link>
       </main>
-    </div>
+    </>
   );
 }

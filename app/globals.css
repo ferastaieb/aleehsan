@@ -2,21 +2,19 @@
 
 :root {
   /* "only light" opts out of Chrome's Auto Dark Theme, which was force-
-     darkening the ivory sections on Android and wrecking contrast. */
+     darkening the light sections on Android and wrecking contrast. */
   color-scheme: only light;
   --brand-dark: #0b2416;
   --brand-ink: #102718;
   --brand-lime: #c9f25c;
-  --brand-gold: #d9b65a;
-  --brand-ivory: #f8f6f2;
-  /* Creating a softer ivory */
-  --brand-sand: #e8e1d2;
+  /* The crust of the baked disc. */
+  --brand-gold: #e5a94c;
+  --brand-crust: #8a4f14;
+  --brand-ivory: #f5f6ef;
+  --brand-sand: #dfe4d3;
   --brand-white: #ffffff;
-  --app-background: #f8f6f2;
+  --app-background: #ffffff;
   --app-foreground: #102718;
-  --glass-border: rgba(255, 255, 255, 0.4);
-  --glass-bg: rgba(255, 255, 255, 0.7);
-  --surface-rgb: 255 255 255;
 }
 
 @theme inline {
@@ -24,38 +22,46 @@
   --color-brand-ink: var(--brand-ink);
   --color-brand-lime: var(--brand-lime);
   --color-brand-gold: var(--brand-gold);
+  --color-brand-crust: var(--brand-crust);
   --color-brand-ivory: var(--brand-ivory);
   --color-brand-sand: var(--brand-sand);
   --color-brand-white: var(--brand-white);
   --color-app-background: var(--app-background);
   --color-app-foreground: var(--app-foreground);
-  --font-sans: var(--font-noto-sans-arabic);
-  --font-display: var(--font-tajawal);
-
-  --shadow-glow: 0 0 20px -5px var(--brand-lime);
+  --font-sans: var(--font-readex-pro);
 }
 
 html {
   scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
 }
 
-html,
 body {
   background: var(--app-background);
   color: var(--app-foreground);
-  font-family: var(--font-sans), sans-serif;
+  font-family: var(--font-sans), "Segoe UI", Tahoma, sans-serif;
   line-height: 1.7;
-  overflow-x: hidden;
-  /* Prevent horizontal scroll from animations */
+  overflow-x: clip;
 }
 
 /* In the base layer so Tailwind's color and underline utilities on links
-   still win. Unlayered, this beat every utility and left links dark-on-dark (e.g.
-   the bottom tab bar and dark pill buttons). */
+   still win. Unlayered, this beat every utility and left links dark-on-dark. */
 @layer base {
   a {
     color: inherit;
     text-decoration: none;
+  }
+
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
 }
 
@@ -63,334 +69,21 @@ body {
    Scoped with :has so admin (no nav) gets no dead space. */
 @media (max-width: 767px) {
   body:has([data-sitenav]) {
-    padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(4.25rem + env(safe-area-inset-bottom));
   }
 }
 
-/* --- Utilities --- */
-
-.glass-card {
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.94) 0%, rgba(248, 246, 242, 0.88) 100%);
-  backdrop-filter: blur(16px) saturate(1.15);
-  -webkit-backdrop-filter: blur(16px) saturate(1.15);
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  box-shadow:
-    0 1px 0 0 rgba(255, 255, 255, 0.6) inset,
-    0 10px 30px -18px rgba(11, 36, 22, 0.28),
-    0 24px 60px -40px rgba(11, 36, 22, 0.35);
+/* Native disclosure rows: hide the browser's marker, turn our own arrow. */
+summary {
+  list-style: none;
 }
 
-.glass-card-dark {
-  background: linear-gradient(150deg, rgba(16, 39, 24, 0.66) 0%, rgba(11, 36, 22, 0.72) 100%);
-  backdrop-filter: blur(16px) saturate(1.1);
-  -webkit-backdrop-filter: blur(16px) saturate(1.1);
-  border: 1px solid rgba(201, 242, 92, 0.12);
-  box-shadow:
-    0 1px 0 0 rgba(255, 255, 255, 0.06) inset,
-    0 16px 50px -30px rgba(0, 0, 0, 0.55);
+summary::-webkit-details-marker {
+  display: none;
 }
 
-.text-gradient {
-  background: linear-gradient(135deg, var(--brand-dark) 0%, var(--brand-gold) 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-.text-gradient-lime {
-  background: linear-gradient(135deg, var(--brand-lime) 0%, #ffffff 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-/* --- Animations --- */
-
-.fireworks-overlay {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 50;
-}
-
-.confetti-stream {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 24vw;
-}
-
-.confetti-left {
-  left: 0;
-}
-
-.confetti-right {
-  right: 0;
-}
-
-.confetti-piece {
-  position: absolute;
-  opacity: 0;
-  border-radius: 4px;
-  animation-timing-function: ease-out;
-  animation-iteration-count: 1;
-  animation-fill-mode: forwards;
-}
-
-.confetti-left .confetti-piece {
-  animation-name: confetti-left;
-}
-
-.confetti-right .confetti-piece {
-  animation-name: confetti-right;
-}
-
-@keyframes confetti-left {
-  0% {
-    transform: translateX(-30px) translateY(-10px) rotate(0deg);
-    opacity: 0;
-  }
-
-  20% {
-    opacity: 1;
-  }
-
-  60% {
-    opacity: 0.9;
-  }
-
-  100% {
-    transform: translateX(260px) translateY(260px) rotate(160deg);
-    opacity: 0;
-  }
-}
-
-@keyframes confetti-right {
-  0% {
-    transform: translateX(30px) translateY(-10px) rotate(0deg);
-    opacity: 0;
-  }
-
-  20% {
-    opacity: 1;
-  }
-
-  60% {
-    opacity: 0.9;
-  }
-
-  100% {
-    transform: translateX(-260px) translateY(260px) rotate(-160deg);
-    opacity: 0;
-  }
-}
-
-@keyframes reveal-up {
-  0% {
-    opacity: 0;
-    transform: translateY(30px);
-  }
-
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes reveal-scale {
-  0% {
-    opacity: 0;
-    transform: scale(0.95);
-  }
-
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes float-slow {
-
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-
-  50% {
-    transform: translateY(-15px);
-  }
-}
-
-@keyframes pulse-glow {
-
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(201, 242, 92, 0.4);
-  }
-
-  70% {
-    box-shadow: 0 0 0 10px rgba(201, 242, 92, 0);
-  }
-}
-
-@keyframes slider-marquee-scroll {
-  0% {
-    transform: translate3d(-50%, 0, 0);
-  }
-
-  100% {
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-.slider-marquee {
-  position: relative;
-  overflow: hidden;
-}
-
-.slider-marquee--stats {
-  /* Slow enough to actually read the numbers as they pass. */
-  --slider-duration: 30s;
-}
-
-.slider-marquee__track {
-  display: flex;
-  width: max-content;
-  will-change: transform;
-  animation: slider-marquee-scroll var(--slider-duration, 30s) linear infinite;
-}
-
-.slider-marquee--stats:hover .slider-marquee__track,
-.slider-marquee--stats:focus-within .slider-marquee__track {
-  animation-play-state: paused;
-}
-
-.slider-marquee__group {
-  display: flex;
-  flex-shrink: 0;
-  gap: 1.5rem;
-  padding-inline-end: 1.5rem;
-}
-
-.slider-marquee__fade {
-  pointer-events: none;
-  position: absolute;
-  top: 0;
-  z-index: 20;
-  height: 100%;
-  width: 6rem;
-}
-
-.slider-marquee__fade--left {
-  left: 0;
-  background: linear-gradient(to right, var(--slider-fade-color, var(--app-background)), transparent);
-}
-
-.slider-marquee__fade--right {
-  right: 0;
-  background: linear-gradient(to left, var(--slider-fade-color, var(--app-background)), transparent);
-}
-
-.slider-marquee__fade--dark {
-  --slider-fade-color: var(--brand-dark);
-}
-
-.animate-reveal-up {
-  animation: reveal-up 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
-}
-
-.animate-float {
-  animation: float-slow 6s ease-in-out infinite;
-}
-
-.animate-pulse-glow {
-  animation: pulse-glow 2s infinite;
-}
-
-/* --- Elevation: interactive lift, surfaces & accents --- */
-
-/* card-lift: referenced throughout the markup; restored here so the
-   intended hover/keyboard elevation actually fires (transform+shadow only). */
-.card-lift {
-  transition:
-    transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1),
-    box-shadow 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
-  will-change: transform;
-}
-
-.card-lift:hover,
-.card-lift:focus-within {
-  transform: translateY(-5px);
-  box-shadow: 0 22px 45px -26px rgba(11, 36, 22, 0.5);
-}
-
-/* Gold-sheen display text for premium headings */
-.text-gradient-gold {
-  background: linear-gradient(135deg, var(--brand-gold) 0%, #f1d98a 50%, var(--brand-gold) 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-/* Jewelled section divider for vertical rhythm */
-.section-divider {
-  position: relative;
-  height: 1px;
-  width: 100%;
-  background: linear-gradient(to left, transparent, rgba(217, 182, 90, 0.45), rgba(201, 242, 92, 0.45), transparent);
-}
-
-.section-divider::after {
-  content: "";
-  position: absolute;
-  inset-inline-start: 50%;
-  top: 50%;
-  width: 7px;
-  height: 7px;
-  transform: translate(-50%, -50%) rotate(45deg);
-  background: var(--brand-gold);
-  box-shadow: 0 0 10px -1px rgba(217, 182, 90, 0.7);
-}
-
-/* Gold foil badge for the partner index circles */
-.badge-foil {
-  background: linear-gradient(150deg, rgba(217, 182, 90, 0.30) 0%, rgba(11, 36, 22, 0.55) 100%);
-  border: 1px solid rgba(217, 182, 90, 0.35);
-  box-shadow:
-    inset 0 1px 1px rgba(241, 217, 138, 0.45),
-    0 8px 18px -12px rgba(217, 182, 90, 0.6);
-}
-
-/* --- Scroll-triggered reveal (paired with the ScrollReveal client island) --- */
-[data-reveal] {
-  opacity: 0;
-  transform: translateY(28px);
-  transition:
-    opacity 0.7s cubic-bezier(0.2, 0.8, 0.2, 1),
-    transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
-  transition-delay: var(--reveal-delay, 0ms);
-}
-
-[data-reveal].is-visible {
-  opacity: 1;
-  transform: none;
-}
-
-/* --- Ambient + entrance motion --- */
-
-@keyframes float-drift {
-  0%,
-  100% {
-    transform: translate(0, 0);
-  }
-
-  50% {
-    transform: translate(-18px, -22px);
-  }
-}
-
-.animate-float-drift {
-  animation: float-drift 11s ease-in-out -3s infinite;
+details[open] > summary .disclosure-arrow {
+  transform: rotate(-90deg);
 }
 
 @keyframes fab-in {
@@ -405,85 +98,21 @@ body {
   }
 }
 
-/* backwards (not forwards/both) fill: prevents a pre-start flash while
-   releasing `transform` afterwards so hover/active lifts still work. */
 .animate-fab-in {
   animation: fab-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 
-/* Floating phone hint: referenced in markup; restored here. */
-@keyframes phone-hint-in {
-  0% {
-    opacity: 0;
-    transform: translateX(8px) scale(0.96);
-  }
-
-  100% {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-  }
-}
-
-@keyframes phone-hint-nudge {
-
-  0%,
-  100% {
-    transform: translateX(0);
-  }
-
-  50% {
-    transform: translateX(3px);
-  }
-}
-
-.floating-phone-hint {
-  animation:
-    phone-hint-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both,
-    phone-hint-nudge 2.2s ease-in-out 0.8s infinite;
-}
-
-/* Single shared keyframe for the intro burst (CSS-var driven, replaces
-   the per-particle generated keyframes). */
-@keyframes fw-burst {
-  0% {
-    transform: translate(0, 0) rotate(0deg) scale(0);
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 1;
-  }
-
-  100% {
-    transform: translate(var(--fw-tx), var(--fw-ty)) rotate(var(--fw-rot)) scale(0.5);
-    opacity: 0;
-  }
-}
-
-/* --- Accessibility: keyboard-only focus ring in brand colors --- */
+/* --- Accessibility: keyboard-only focus ring --- */
 :where(a, button, [role="button"], input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--brand-lime);
+  outline: 3px solid var(--brand-crust);
   outline-offset: 2px;
 }
 
-:where(.bg-brand-dark, .glass-card-dark) :where(a, button, [tabindex]):focus-visible {
+:where(.bg-brand-dark) :where(a, button, input, select, summary, [tabindex]):focus-visible {
   outline-color: var(--brand-lime);
-  box-shadow: 0 0 0 4px rgba(11, 36, 22, 0.6);
-}
-
-/* --- Responsive Helpers --- */
-
-.hide-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-.hide-scrollbar::-webkit-scrollbar {
-  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-
   *,
   ::before,
   ::after {
@@ -492,38 +121,4 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-
-  .slider-marquee__track {
-    animation: none !important;
-    transform: none !important;
-  }
-
-  .slider-marquee__group + .slider-marquee__group {
-    display: none !important;
-  }
-
-  /* Cancel decorative loops and hover/keyboard transforms outright —
-     the blanket rule above only shortens durations, it does not
-     neutralize transform/animation targets. */
-  .animate-float,
-  .animate-float-drift,
-  .animate-pulse-glow,
-  .floating-phone-hint {
-    animation: none !important;
-  }
-
-  .card-lift,
-  .card-lift:hover,
-  .card-lift:focus-within {
-    transform: none !important;
-    box-shadow: none !important;
-  }
-
-  /* Reveal content immediately rather than leaving it stuck hidden. */
-  [data-reveal] {
-    opacity: 1 !important;
-    transform: none !important;
-    transition: none !important;
-  }
 }
-

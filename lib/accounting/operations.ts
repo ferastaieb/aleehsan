@@ -1,0 +1,1092 @@
+import { formatMoney, formatNumber, formatPieces, formatWhole, parseNumber } from "../format";
+import {
+  CASH,
+  CHARITY,
+  COST_OF_SALES,
+  DEPRECIATION,
+  DEPRECIATION_TOTAL,
+  DONATIONS_CASH,
+  DONATIONS_IN_KIND,
+  EQUIPMENT,
+  FINISHED,
+  OTHER_EXPENSES,
+  PACKAGING,
+  PRINTING,
+  RAW,
+  RECEIVABLES,
+  SALES,
+  SPOILAGE,
+  SUPPLIERS,
+  SURPLUS,
+  UNVERIFIED,
+  WAGES_DUE,
+  WIP,
+} from "./chart";
+import { LedgerError, round2, type NewEntry } from "./engine";
+import type { EntryKind, EntryLine, StockState } from "./types";
+
+/**
+ * The guided steps for people who are not accountants. Each one asks plain
+ * questions and builds a balanced entry. The browser uses the same code to
+ * preview the entry that the server uses to save it.
+ */
+
+export type OperationId =
+  | "buy_materials"
+  | "buy_equipment"
+  | "pay_supplier"
+  | "start_batch"
+  | "add_batch_cost"
+  | "finish_batch"
+  | "spoil_stock"
+  | "sell"
+  | "collect"
+  | "donation_cash"
+  | "donation_in_kind"
+  | "charity"
+  | "give_products"
+  | "pay_expense"
+  | "count_cash"
+  | "opening_stock"
+  | "approve_opening"
+  | "depreciation"
+  | "close_year";
+
+export type OperationContext = {
+  today: string;
+  balances: Record<string, number>;
+  stock: Record<string, StockState>;
+  products: { id: number; name: string; price: number }[];
+  openBatches: { id: number; name: string; product_id: number; cost: number }[];
+  nextBatch: number;
+  depreciationRate: number;
+  batchesPerYear: number;
+  /** Results still open at the end of each year that can be closed. */
+  years: { year: number; results: Record<string, number> }[];
+};
+
+export type Field = {
+  name: string;
+  label: string;
+  hint?: (context: OperationContext, values: Values) => string | null;
+  type: "money" | "count" | "text" | "date" | "choice" | "product" | "batch" | "year";
+  options?: { value: string; label: string }[];
+  optional?: boolean;
+  initial?: (context: OperationContext, values: Values) => string;
+  /** Hide the field when the answers make it irrelevant. */
+  when?: (values: Values) => boolean;
+};
+
+export type Values = Record<string, string>;
+
+export type Operation = {
+  id: OperationId;
+  title: string;
+  summary: string;
+  group: "production" | "sales" | "purchases" | "giving" | "review";
+  steps: { title: string; fields: Field[] }[];
+  build: (context: OperationContext, values: Values) => Built;
+};
+
+type Built = NewEntry & { plain: string[] };
+
+export const OPERATION_GROUPS: { id: Operation["group"]; title: string }[] = [
+  { id: "production", title: "الإنتاج" },
+  { id: "sales", title: "البيع والقبض" },
+  { id: "purchases", title: "الشراء والدفع" },
+  { id: "giving", title: "التبرعات والعمل الخيري" },
+  { id: "review", title: "المطابقة والجرد" },
+];
+
+const dr = (account: string, amount: number): EntryLine => ({
+  account,
+  debit: round2(amount),
+  credit: 0,
+});
+const cr = (account: string, amount: number): EntryLine => ({
+  account,
+  debit: 0,
+  credit: round2(amount),
+});
+/** Drops lines the person left at zero. */
+const lines = (...all: EntryLine[]) =>
+  all.filter((line) => line.debit > 0 || line.credit > 0);
+
+const text = (values: Values, name: string) => (values[name] ?? "").trim();
+
+function amount(values: Values, name: string, label: string, optional = false) {
+  const raw = text(values, name);
+  if (!raw && optional) return 0;
+  const value = parseNumber(raw);
+  if (!Number.isFinite(value) || value < 0 || (!optional && value === 0)) {
+    throw new LedgerError(`أدخل ${label} كرقم أكبر من صفر.`);
+  }
+  return round2(value);
+}
+
+function count(values: Values, name: string, label: string) {
+  const value = amount(values, name, label);
+  if (!Number.isInteger(value)) throw new LedgerError(`${label} يجب أن يكون عدداً صحيحاً.`);
+  return value;
+}
+
+function product(context: OperationContext, values: Values) {
+  const found = context.products.find((item) => String(item.id) === values.product);
+  if (!found) throw new LedgerError("اختر المنتج.");
+  return found;
+}
+
+function openBatch(context: OperationContext, values: Values) {
+  const found = context.openBatches.find((item) => String(item.id) === values.batch);
+  if (!found) throw new LedgerError("اختر عياراً مفتوحاً.");
+  return found;
+}
+
+function stockOf(context: OperationContext, productId: string | number | undefined) {
+  return context.stock[String(productId)] ?? { qty: 0, cost: 0, sold: 0 };
+}
+
+/** Average cost of `qty` pieces; the last piece takes whatever is left. */
+function costOf(stock: StockState, qty: number) {
+  return qty === stock.qty ? stock.cost : round2((stock.cost / stock.qty) * qty);
+}
+
+function takeFromStock(context: OperationContext, productId: number, name: string, qty: number) {
+  const stock = stockOf(context, productId);
+  if (stock.qty < qty) {
+    throw new LedgerError(
+      stock.qty <= 0
+        ? `لا توجد قطع مسجّلة من «${name}». أنهِ عياراً منه، أو سجّل الموجود عندك من «جرد البضاعة الموجودة».`
+        : `الموجود من «${name}» هو ${formatPieces(stock.qty)} فقط.`,
+    );
+  }
+  return costOf(stock, qty);
+}
+
+const common = (values: Values) => ({
+  date: values.date,
+  ...(text(values, "party") ? { party: text(values, "party") } : {}),
+  ...(text(values, "note") ? { note: text(values, "note") } : {}),
+});
+
+const withDetail = (base: string, detail: string) => (detail ? `${base}: ${detail}` : base);
+
+// --- Shared fields ---
+
+const dateField: Field = {
+  name: "date",
+  label: "التاريخ",
+  type: "date",
+  initial: (context) => context.today,
+};
+const noteField: Field = {
+  name: "note",
+  label: "ملاحظة خاصة",
+  type: "text",
+  optional: true,
+  hint: () => "لا تظهر للزوار.",
+};
+const detailField = (label: string, placeholder: string): Field => ({
+  name: "detail",
+  label,
+  type: "text",
+  optional: true,
+  hint: () => `${placeholder} يظهر هذا الوصف للزوار.`,
+});
+const partyField = (label: string, when?: Field["when"], optional = true): Field => ({
+  name: "party",
+  label,
+  type: "text",
+  optional,
+  hint: () => "الاسم خاص بالإدارة ولا يظهر للزوار.",
+  ...(when ? { when } : {}),
+});
+const choice = (
+  name: string,
+  label: string,
+  options: [string, string][],
+  when?: Field["when"],
+): Field => ({
+  name,
+  label,
+  type: "choice",
+  options: options.map(([value, optionLabel]) => ({ value, label: optionLabel })),
+  initial: () => options[0][0],
+  ...(when ? { when } : {}),
+});
+const money = (
+  name: string,
+  label: string,
+  extra: Partial<Field> = {},
+): Field => ({ name, label, type: "money", ...extra });
+
+const available = (code: string) => (context: OperationContext) =>
+  `الموجود في المخزون: ${formatMoney(context.balances[code] ?? 0)}`;
+const cashHint = (context: OperationContext) =>
+  `في الصندوق الآن: ${formatMoney(context.balances[CASH] ?? 0)}`;
+const onCredit = (values: Values) => values.pay === "credit";
+
+/** One batch's share of a year's equipment wear; 0 until the settings are set. */
+export function wearPerBatch(context: OperationContext) {
+  if (context.batchesPerYear <= 0) return 0;
+  const equipment = context.balances[EQUIPMENT] ?? 0;
+  const left = equipment + (context.balances[DEPRECIATION_TOTAL] ?? 0);
+  return round2(
+    Math.max(
+      0,
+      Math.min(left, (equipment * context.depreciationRate) / 100 / context.batchesPerYear),
+    ),
+  );
+}
+
+const batchCostFields: Field[] = [
+  money("raw", "قيمة المواد الأولية المستعملة", { optional: true, hint: available(RAW) }),
+  money("packaging", "قيمة مواد التغليف المستعملة", { optional: true, hint: available(PACKAGING) }),
+  money("wages", "أجور الإنتاج", { optional: true }),
+  choice(
+    "wages_from",
+    "كيف تُدفع هذه الأجور؟",
+    [
+      ["due", "لاحقاً مع الرواتب"],
+      ["cash", "دُفعت الآن من الصندوق"],
+    ],
+    (values) => parseNumber(values.wages) > 0,
+  ),
+];
+
+function batchCosts(values: Values) {
+  const raw = amount(values, "raw", "قيمة المواد الأولية", true);
+  const packaging = amount(values, "packaging", "قيمة مواد التغليف", true);
+  const wages = amount(values, "wages", "الأجور", true);
+  const wear = amount(values, "wear", "حصة المعدات", true);
+  const total = round2(raw + packaging + wages + wear);
+  if (total === 0) throw new LedgerError("أدخل تكلفة واحدة على الأقل: مواد أو أجور.");
+  const wagesAccount = values.wages_from === "cash" ? CASH : WAGES_DUE;
+  return {
+    total,
+    lines: lines(
+      dr(WIP, total),
+      cr(RAW, raw),
+      cr(PACKAGING, packaging),
+      cr(wagesAccount, wages),
+      cr(DEPRECIATION_TOTAL, wear),
+    ),
+    plain: [
+      raw + packaging > 0 && `تخرج من المخزون مواد بقيمة ${formatMoney(round2(raw + packaging))}.`,
+      wages > 0 &&
+        (wagesAccount === CASH
+          ? `تُدفع أجور ${formatMoney(wages)} من الصندوق.`
+          : `تُسجَّل أجور ${formatMoney(wages)} مستحقةً، وتُدفع من صفحة الموظفين.`),
+      wear > 0 && `يتحمّل العيار ${formatMoney(wear)} من استهلاك المعدات.`,
+    ].filter((line): line is string => Boolean(line)),
+  };
+}
+
+const simple = (
+  kind: EntryKind,
+  values: Values,
+  memo: string,
+  entryLines: EntryLine[],
+  plain: string[],
+): Built => ({
+  draft: { ...common(values), kind, memo, lines: entryLines },
+  plain,
+});
+
+export const OPERATIONS: Operation[] = [
+  {
+    id: "start_batch",
+    title: "بدء عيار جديد",
+    summary: "اختر المنتج وسجّل ما استعملته من مواد وأجور.",
+    group: "production",
+    steps: [
+      {
+        title: "ماذا ستصنع؟",
+        fields: [
+          { name: "product", label: "المنتج", type: "product" },
+          {
+            name: "name",
+            label: "اسم العيار",
+            type: "text",
+            initial: (context) => `عيار ${formatWhole(context.nextBatch)}`,
+          },
+          dateField,
+        ],
+      },
+      {
+        title: "كم كلّف؟",
+        fields: [
+          ...batchCostFields,
+          money("wear", "حصة العيار من استهلاك المعدات", {
+            optional: true,
+            initial: (context) => {
+              const wear = wearPerBatch(context);
+              return wear > 0 ? String(wear) : "";
+            },
+            hint: (context) =>
+              context.batchesPerYear > 0
+                ? `محسوبة على ${formatNumber(context.depreciationRate)}٪ سنوياً و${formatWhole(context.batchesPerYear)} عيار في السنة.`
+                : "تُحسب تلقائياً بعد تحديد عدد العيارات في السنة من «الإعدادات».",
+          }),
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const item = product(context, values);
+      const name = text(values, "name") || `عيار ${formatWhole(context.nextBatch)}`;
+      const costs = batchCosts(values);
+      return {
+        draft: {
+          ...common(values),
+          kind: "start_batch",
+          memo: `بدء ${name} – ${item.name}`,
+          lines: costs.lines,
+        },
+        batch: {
+          name,
+          product_id: item.id,
+          product_name: item.name,
+          started_on: values.date,
+        },
+        plain: [...costs.plain, `تكلفة «${name}» حتى الآن ${formatMoney(costs.total)}.`],
+      };
+    },
+  },
+  {
+    id: "add_batch_cost",
+    title: "إضافة تكلفة لعيار",
+    summary: "مواد أو أجور زادت على عيار لم ينتهِ.",
+    group: "production",
+    steps: [
+      {
+        title: "أي عيار، وما الذي زاد؟",
+        fields: [
+          { name: "batch", label: "العيار", type: "batch" },
+          ...batchCostFields,
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const batch = openBatch(context, values);
+      const costs = batchCosts(values);
+      return {
+        draft: {
+          ...common(values),
+          kind: "add_batch_cost",
+          memo: `تكلفة إضافية على ${batch.name}`,
+          lines: costs.lines,
+          batch: batch.id,
+        },
+        plain: [
+          ...costs.plain,
+          `تصبح تكلفة «${batch.name}» ${formatMoney(round2(batch.cost + costs.total))}.`,
+        ],
+      };
+    },
+  },
+  {
+    id: "finish_batch",
+    title: "إنهاء عيار",
+    summary: "أدخل عدد القطع الجاهزة لتُحسب تكلفة القطعة.",
+    group: "production",
+    steps: [
+      {
+        title: "كم قطعة جهزت؟",
+        fields: [
+          { name: "batch", label: "العيار", type: "batch" },
+          {
+            name: "qty",
+            label: "عدد القطع الجاهزة للبيع",
+            type: "count",
+            hint: () => "لا تحسب القطع التي تلفت؛ تكلفتها تتوزع على القطع السليمة.",
+          },
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const batch = openBatch(context, values);
+      const qty = count(values, "qty", "عدد القطع");
+      return {
+        draft: {
+          ...common(values),
+          kind: "finish_batch",
+          memo: `إنهاء ${batch.name}: ${formatPieces(qty)} جاهزة`,
+          lines: lines(dr(FINISHED, batch.cost), cr(WIP, batch.cost)),
+          batch: batch.id,
+          product: batch.product_id,
+          qty,
+        },
+        plain: [
+          `تدخل ${formatPieces(qty)} إلى مخزون المنتجات الجاهزة.`,
+          `كلّفت القطعة الواحدة ${formatMoney(round2(batch.cost / qty))}.`,
+        ],
+      };
+    },
+  },
+  {
+    id: "spoil_stock",
+    title: "تسجيل تالف",
+    summary: "مواد أو أقراص تلفت ولم تعد تصلح.",
+    group: "production",
+    steps: [
+      {
+        title: "ما الذي تلف؟",
+        fields: [
+          choice("what", "نوع التالف", [
+            ["product", "منتجات جاهزة"],
+            ["raw", "مواد أولية"],
+            ["packaging", "مواد تغليف"],
+          ]),
+          { name: "product", label: "المنتج", type: "product", when: (v) => v.what === "product" },
+          {
+            name: "qty",
+            label: "عدد القطع التالفة",
+            type: "count",
+            when: (v) => v.what === "product",
+            hint: (context, v) =>
+              v.product ? `الموجود: ${formatPieces(stockOf(context, v.product).qty)}` : null,
+          },
+          money("amount", "قيمة المواد التالفة", {
+            when: (v) => v.what !== "product",
+            hint: (context, v) => available(v.what === "packaging" ? PACKAGING : RAW)(context),
+          }),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      if (values.what === "product") {
+        const item = product(context, values);
+        const qty = count(values, "qty", "عدد القطع");
+        const cost = takeFromStock(context, item.id, item.name, qty);
+        return {
+          draft: {
+            ...common(values),
+            kind: "spoil_stock",
+            memo: `تلف ${formatPieces(qty)} – ${item.name}`,
+            lines: lines(dr(SPOILAGE, cost), cr(FINISHED, cost)),
+            product: item.id,
+            qty: -qty,
+          },
+          plain: [`تخرج ${formatPieces(qty)} من المخزون، وتُسجَّل خسارة ${formatMoney(cost)}.`],
+        };
+      }
+      const value = amount(values, "amount", "القيمة");
+      const isPackaging = values.what === "packaging";
+      return simple(
+        "spoil_stock",
+        values,
+        isPackaging ? "تلف مواد تغليف" : "تلف مواد أولية",
+        lines(dr(SPOILAGE, value), cr(isPackaging ? PACKAGING : RAW, value)),
+        [`تخرج مواد بقيمة ${formatMoney(value)} من المخزون وتُسجَّل خسارة.`],
+      );
+    },
+  },
+  {
+    id: "sell",
+    title: "تسجيل بيع",
+    summary: "بيع نقدي أو على الحساب لنقطة بيع.",
+    group: "sales",
+    steps: [
+      {
+        title: "ماذا بعت؟",
+        fields: [
+          { name: "product", label: "المنتج", type: "product" },
+          {
+            name: "qty",
+            label: "عدد القطع",
+            type: "count",
+            hint: (context, values) =>
+              values.product
+                ? `الموجود: ${formatPieces(stockOf(context, values.product).qty)}`
+                : null,
+          },
+          money("price", "سعر القطعة", {
+            initial: (context, values) => {
+              const item = context.products.find((p) => String(p.id) === values.product);
+              return item && item.price > 0 ? String(item.price) : "";
+            },
+          }),
+        ],
+      },
+      {
+        title: "كيف دُفع الثمن؟",
+        fields: [
+          choice("pay", "الدفع", [
+            ["cash", "نقداً، دخل الصندوق"],
+            ["credit", "على الحساب، يُدفع لاحقاً"],
+          ]),
+          partyField("اسم الزبون أو نقطة البيع"),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const item = product(context, values);
+      const qty = count(values, "qty", "عدد القطع");
+      const price = amount(values, "price", "سعر القطعة");
+      if (onCredit(values) && !text(values, "party")) {
+        throw new LedgerError("اكتب اسم الزبون لتعرف لاحقاً من عليه المبلغ.");
+      }
+      const cost = takeFromStock(context, item.id, item.name, qty);
+      const total = round2(qty * price);
+      const profit = round2(total - cost);
+      return {
+        draft: {
+          ...common(values),
+          kind: "sell",
+          memo: `بيع ${formatPieces(qty)} – ${item.name}`,
+          lines: lines(
+            dr(onCredit(values) ? RECEIVABLES : CASH, total),
+            cr(SALES, total),
+            dr(COST_OF_SALES, cost),
+            cr(FINISHED, cost),
+          ),
+          product: item.id,
+          qty: -qty,
+        },
+        plain: [
+          onCredit(values)
+            ? `يصبح لك على الزبون ${formatMoney(total)}.`
+            : `يدخل الصندوق ${formatMoney(total)}.`,
+          profit >= 0
+            ? `كلّف صنع هذه القطع ${formatMoney(cost)}، فالربح ${formatMoney(profit)}.`
+            : `كلّف صنع هذه القطع ${formatMoney(cost)}، فالخسارة ${formatMoney(-profit)}.`,
+        ],
+      };
+    },
+  },
+  {
+    id: "collect",
+    title: "قبض من زبون",
+    summary: "زبون دفع ثمن بضاعة أخذها سابقاً.",
+    group: "sales",
+    steps: [
+      {
+        title: "كم قبضت؟",
+        fields: [
+          money("amount", "المبلغ المقبوض", {
+            hint: (context) => `مجموع ما على الزبائن: ${formatMoney(context.balances[RECEIVABLES] ?? 0)}`,
+          }),
+          partyField("اسم الزبون", undefined, false),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const value = amount(values, "amount", "المبلغ");
+      const due = context.balances[RECEIVABLES] ?? 0;
+      if (value > due) {
+        throw new LedgerError(`المبلغ أكبر من مجموع ما على الزبائن (${formatMoney(due)}).`);
+      }
+      return simple("collect", values, "قبض ثمن مبيعات سابقة", lines(dr(CASH, value), cr(RECEIVABLES, value)), [
+        `يدخل الصندوق ${formatMoney(value)} وينقص ما على الزبائن بالمقدار نفسه.`,
+      ]);
+    },
+  },
+  {
+    id: "buy_materials",
+    title: "شراء مواد",
+    summary: "طحين وسمن وسكر، أو أكياس وعلب.",
+    group: "purchases",
+    steps: [
+      {
+        title: "ماذا اشتريت؟",
+        fields: [
+          choice("what", "نوع المواد", [
+            ["raw", "مواد أولية (طحين، سمن، سكر...)"],
+            ["packaging", "تعبئة وتغليف (أكياس، علب...)"],
+          ]),
+          money("amount", "المبلغ الكامل", { hint: cashHint }),
+          detailField("ما هي المواد؟", "مثال: ٥٠ كغ طحين."),
+          choice("pay", "الدفع", [
+            ["cash", "دُفع الآن من الصندوق"],
+            ["credit", "على الحساب، يُدفع لاحقاً"],
+          ]),
+          partyField("اسم المورد", onCredit),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (_context, values) => {
+      const value = amount(values, "amount", "المبلغ");
+      const isPackaging = values.what === "packaging";
+      return simple(
+        "buy_materials",
+        values,
+        withDetail(isPackaging ? "شراء مواد تغليف" : "شراء مواد أولية", text(values, "detail")),
+        lines(
+          dr(isPackaging ? PACKAGING : RAW, value),
+          cr(onCredit(values) ? SUPPLIERS : CASH, value),
+        ),
+        [
+          `يزيد المخزون بقيمة ${formatMoney(value)}.`,
+          onCredit(values) ? "يصبح المبلغ ديناً للمورد." : `ينقص الصندوق ${formatMoney(value)}.`,
+        ],
+      );
+    },
+  },
+  {
+    id: "buy_equipment",
+    title: "شراء معدات",
+    summary: "فرن أو أدوات تُستعمل لفترة طويلة.",
+    group: "purchases",
+    steps: [
+      {
+        title: "ماذا اشتريت؟",
+        fields: [
+          { ...detailField("اسم المعدات", "مثال: فرن غاز."), optional: false },
+          money("amount", "الثمن", { hint: cashHint }),
+          choice("pay", "الدفع", [
+            ["cash", "دُفع الآن من الصندوق"],
+            ["credit", "على الحساب، يُدفع لاحقاً"],
+          ]),
+          partyField("اسم المورد", onCredit),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (_context, values) => {
+      const value = amount(values, "amount", "الثمن");
+      const detail = text(values, "detail");
+      if (!detail) throw new LedgerError("اكتب اسم المعدات.");
+      return simple(
+        "buy_equipment",
+        values,
+        `شراء معدات: ${detail}`,
+        lines(dr(EQUIPMENT, value), cr(onCredit(values) ? SUPPLIERS : CASH, value)),
+        [
+          `تزيد معدات المبادرة بقيمة ${formatMoney(value)}.`,
+          onCredit(values) ? "يصبح المبلغ ديناً للمورد." : `ينقص الصندوق ${formatMoney(value)}.`,
+        ],
+      );
+    },
+  },
+  {
+    id: "pay_supplier",
+    title: "دفع لمورد",
+    summary: "سداد ثمن بضاعة اشتريتها على الحساب.",
+    group: "purchases",
+    steps: [
+      {
+        title: "كم دفعت؟",
+        fields: [
+          money("amount", "المبلغ المدفوع", {
+            hint: (context) => `مجموع ما للموردين: ${formatMoney(-(context.balances[SUPPLIERS] ?? 0))}`,
+          }),
+          partyField("اسم المورد", undefined, false),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const value = amount(values, "amount", "المبلغ");
+      const due = round2(-(context.balances[SUPPLIERS] ?? 0));
+      if (value > due) {
+        throw new LedgerError(`المبلغ أكبر من مجموع ما للموردين (${formatMoney(due)}).`);
+      }
+      return simple("pay_supplier", values, "سداد ثمن مشتريات سابقة", lines(dr(SUPPLIERS, value), cr(CASH, value)), [
+        `ينقص الصندوق ${formatMoney(value)} وينقص الدين بالمقدار نفسه.`,
+      ]);
+    },
+  },
+  {
+    id: "pay_expense",
+    title: "دفع مصروف",
+    summary: "غاز، توصيل، مطبوعات وغيرها.",
+    group: "purchases",
+    steps: [
+      {
+        title: "على ماذا صُرف؟",
+        fields: [
+          choice("what", "نوع المصروف", [
+            ["other", "تشغيل: غاز، كهرباء، توصيل"],
+            ["printing", "مطبوعات: بطاقات، ملصقات"],
+          ]),
+          money("amount", "المبلغ", { hint: cashHint }),
+          detailField("وصف المصروف", "مثال: تعبئة جرة غاز."),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (_context, values) => {
+      const value = amount(values, "amount", "المبلغ");
+      const isPrinting = values.what === "printing";
+      return simple(
+        "pay_expense",
+        values,
+        withDetail(isPrinting ? "مصروف مطبوعات" : "مصروف تشغيل", text(values, "detail")),
+        lines(dr(isPrinting ? PRINTING : OTHER_EXPENSES, value), cr(CASH, value)),
+        [`ينقص الصندوق ${formatMoney(value)} ويُسجَّل مصروفاً.`],
+      );
+    },
+  },
+  {
+    id: "donation_cash",
+    title: "تبرع نقدي",
+    summary: "مبلغ وصل من متبرع.",
+    group: "giving",
+    steps: [
+      {
+        title: "كم وصل؟",
+        fields: [
+          money("amount", "مبلغ التبرع"),
+          partyField("اسم المتبرع"),
+          detailField("وصف", "مثال: تبرع لشراء خلاط."),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (_context, values) => {
+      const value = amount(values, "amount", "المبلغ");
+      return simple(
+        "donation_cash",
+        values,
+        withDetail("تبرع نقدي", text(values, "detail")),
+        lines(dr(CASH, value), cr(DONATIONS_CASH, value)),
+        [`يدخل الصندوق ${formatMoney(value)} ويُسجَّل تبرعاً.`],
+      );
+    },
+  },
+  {
+    id: "donation_in_kind",
+    title: "تبرع عيني",
+    summary: "مواد أو معدات أو خدمة بدل المال.",
+    group: "giving",
+    steps: [
+      {
+        title: "ماذا قُدّم؟",
+        fields: [
+          choice("what", "نوع التبرع", [
+            ["raw", "مواد أولية"],
+            ["packaging", "مواد تغليف"],
+            ["equipment", "معدات أصبحت ملكاً للمبادرة"],
+            ["service", "خدمة أو إعارة (توصيل، أدوات مؤقتة...)"],
+          ]),
+          { ...detailField("وصف التبرع", "مثال: ١٠ كغ سمن."), optional: false },
+          money("amount", "القيمة التقديرية", {
+            optional: true,
+            hint: () => "كم كنت ستدفع لو اشتريته؟ إن تركتها فارغة سُجّل التبرع بلا قيمة مالية.",
+          }),
+          partyField("اسم المتبرع"),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (_context, values) => {
+      const value = amount(values, "amount", "القيمة", true);
+      const detail = text(values, "detail");
+      if (!detail) throw new LedgerError("اكتب وصف التبرع.");
+      const account =
+        { raw: RAW, packaging: PACKAGING, equipment: EQUIPMENT }[values.what] ?? OTHER_EXPENSES;
+      return simple(
+        "donation_in_kind",
+        values,
+        `تبرع عيني: ${detail}`,
+        lines(dr(account, value), cr(DONATIONS_IN_KIND, value)),
+        value > 0
+          ? [`يُسجَّل تبرع بقيمة ${formatMoney(value)}. لا يتغير الصندوق.`]
+          : ["يظهر التبرع في السجل بلا قيمة، ولا يتغير أي حساب."],
+      );
+    },
+  },
+  {
+    id: "charity",
+    title: "صرف على العمل الخيري",
+    summary: "مساعدة عائلة أو تمويل مشروع.",
+    group: "giving",
+    steps: [
+      {
+        title: "كم صُرف ولماذا؟",
+        fields: [
+          money("amount", "المبلغ", { hint: cashHint }),
+          { ...detailField("وصف", "مثال: ماكينة خياطة لعائلة. لا تكتب اسم العائلة."), optional: false },
+          partyField("اسم المستفيد"),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (_context, values) => {
+      const value = amount(values, "amount", "المبلغ");
+      const detail = text(values, "detail");
+      if (!detail) throw new LedgerError("اكتب وصفاً للمساعدة.");
+      return simple("charity", values, `عمل خيري: ${detail}`, lines(dr(CHARITY, value), cr(CASH, value)), [
+        `ينقص الصندوق ${formatMoney(value)} ويُسجَّل عملاً خيرياً.`,
+      ]);
+    },
+  },
+  {
+    id: "give_products",
+    title: "توزيع منتجات مجاناً",
+    summary: "أقراص وُزّعت على محتاجين.",
+    group: "giving",
+    steps: [
+      {
+        title: "ماذا وزّعت؟",
+        fields: [
+          { name: "product", label: "المنتج", type: "product" },
+          {
+            name: "qty",
+            label: "عدد القطع",
+            type: "count",
+            hint: (context, values) =>
+              values.product
+                ? `الموجود: ${formatPieces(stockOf(context, values.product).qty)}`
+                : null,
+          },
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const item = product(context, values);
+      const qty = count(values, "qty", "عدد القطع");
+      const cost = takeFromStock(context, item.id, item.name, qty);
+      return {
+        draft: {
+          ...common(values),
+          kind: "give_products",
+          memo: `توزيع ${formatPieces(qty)} مجاناً – ${item.name}`,
+          lines: lines(dr(CHARITY, cost), cr(FINISHED, cost)),
+          product: item.id,
+          qty: -qty,
+        },
+        plain: [`تخرج ${formatPieces(qty)} بتكلفة ${formatMoney(cost)} وتُسجَّل عملاً خيرياً.`],
+      };
+    },
+  },
+  {
+    id: "count_cash",
+    title: "مطابقة الصندوق",
+    summary: "عُدّ النقود وصحّح الرقم المسجّل إن اختلف.",
+    group: "review",
+    steps: [
+      {
+        title: "كم في الصندوق فعلاً؟",
+        fields: [
+          money("actual", "المبلغ الموجود بعد العدّ", {
+            hint: (context) => `المسجّل الآن: ${formatMoney(context.balances[CASH] ?? 0)}`,
+          }),
+          choice("reason", "سبب الفرق على الأغلب", [
+            ["before", "أمور قديمة قبل هذا النظام"],
+            ["sales", "مبيعات لم تُسجَّل"],
+            ["expense", "مصاريف لم تُسجَّل"],
+          ]),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const actual = amount(values, "actual", "المبلغ الموجود", true);
+      if (!text(values, "actual")) throw new LedgerError("أدخل المبلغ الموجود، ولو كان صفراً.");
+      const diff = round2(actual - (context.balances[CASH] ?? 0));
+      if (diff === 0) throw new LedgerError("الصندوق مطابق، لا يوجد فرق لتسجيله.");
+      const account =
+        { sales: SALES, expense: OTHER_EXPENSES }[values.reason] ?? UNVERIFIED;
+      const size = Math.abs(diff);
+      return simple(
+        "count_cash",
+        values,
+        "مطابقة الصندوق مع العدّ الفعلي",
+        diff > 0
+          ? lines(dr(CASH, size), cr(account, size))
+          : lines(dr(account, size), cr(CASH, size)),
+        [
+          `${diff > 0 ? "يزيد" : "ينقص"} الصندوق ${formatMoney(size)} ليصبح ${formatMoney(actual)}.`,
+        ],
+      );
+    },
+  },
+  {
+    id: "opening_stock",
+    title: "جرد البضاعة الموجودة",
+    summary: "سجّل مواد أو أقراصاً كانت عندك قبل النظام.",
+    group: "review",
+    steps: [
+      {
+        title: "ماذا يوجد عندك؟",
+        fields: [
+          choice("what", "النوع", [
+            ["product", "منتجات جاهزة"],
+            ["raw", "مواد أولية"],
+            ["packaging", "مواد تغليف"],
+          ]),
+          { name: "product", label: "المنتج", type: "product", when: (v) => v.what === "product" },
+          { name: "qty", label: "عدد القطع", type: "count", when: (v) => v.what === "product" },
+          money("amount", "التكلفة الإجمالية التقديرية", {
+            hint: () => "كم كلّفت كلها، وليس ثمن بيعها.",
+          }),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const value = amount(values, "amount", "التكلفة");
+      const plain = [
+        `يزيد المخزون بقيمة ${formatMoney(value)}، ويُسجَّل المصدر «أرصدة سابقة قيد التدقيق».`,
+      ];
+      if (values.what === "product") {
+        const item = product(context, values);
+        const qty = count(values, "qty", "عدد القطع");
+        return {
+          draft: {
+            ...common(values),
+            kind: "opening_stock",
+            memo: `جرد: ${formatPieces(qty)} – ${item.name}`,
+            lines: lines(dr(FINISHED, value), cr(UNVERIFIED, value)),
+            product: item.id,
+            qty,
+          },
+          plain,
+        };
+      }
+      const isPackaging = values.what === "packaging";
+      return simple(
+        "opening_stock",
+        values,
+        isPackaging ? "جرد مواد التغليف" : "جرد المواد الأولية",
+        lines(dr(isPackaging ? PACKAGING : RAW, value), cr(UNVERIFIED, value)),
+        plain,
+      );
+    },
+  },
+  {
+    id: "approve_opening",
+    title: "اعتماد الأرصدة السابقة",
+    summary: "بعد التأكد منها، تُنقل إلى الفوائض المتراكمة.",
+    group: "review",
+    steps: [
+      {
+        title: "تأكيد",
+        fields: [
+          {
+            ...dateField,
+            hint: (context) =>
+              `المبلغ قيد التدقيق: ${formatMoney(-(context.balances[UNVERIFIED] ?? 0))}`,
+          },
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const value = round2(-(context.balances[UNVERIFIED] ?? 0));
+      if (value === 0) throw new LedgerError("لا توجد أرصدة قيد التدقيق.");
+      const size = Math.abs(value);
+      return simple(
+        "approve_opening",
+        values,
+        "اعتماد الأرصدة السابقة",
+        value > 0
+          ? lines(dr(UNVERIFIED, size), cr(SURPLUS, size))
+          : lines(dr(SURPLUS, size), cr(UNVERIFIED, size)),
+        [`ينتقل ${formatMoney(size)} إلى الفوائض المتراكمة. لا يتغير الصندوق.`],
+      );
+    },
+  },
+  {
+    id: "depreciation",
+    title: "إهلاك المعدات",
+    summary: "سجّل نقص قيمة المعدات إن لم تحمّله على العيارات.",
+    group: "review",
+    steps: [
+      {
+        title: "كم نقصت القيمة؟",
+        fields: [
+          money("amount", "مبلغ الإهلاك", {
+            initial: (context) =>
+              String(round2(((context.balances[EQUIPMENT] ?? 0) * context.depreciationRate) / 100)),
+            hint: (context) =>
+              `المقترح هو ${formatNumber(context.depreciationRate)}٪ من ثمن المعدات عن سنة كاملة.`,
+          }),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (_context, values) => {
+      const value = amount(values, "amount", "المبلغ");
+      return simple(
+        "depreciation",
+        values,
+        "إهلاك المعدات",
+        lines(dr(DEPRECIATION, value), cr(DEPRECIATION_TOTAL, value)),
+        [`تنقص قيمة المعدات ${formatMoney(value)}. لا يتغير الصندوق.`],
+      );
+    },
+  },
+  {
+    id: "close_year",
+    title: "إقفال السنة",
+    summary: "ينقل نتيجة السنة إلى الفوائض ويمنع التعديل عليها.",
+    group: "review",
+    steps: [{ title: "أي سنة؟", fields: [{ name: "year", label: "السنة", type: "year" }] }],
+    build: (context, values) => {
+      const found = context.years.find((item) => String(item.year) === values.year);
+      if (!found) throw new LedgerError("اختر السنة.");
+      const entryLines: EntryLine[] = [];
+      let surplus = 0;
+      for (const [account, value] of Object.entries(found.results)) {
+        entryLines.push(value > 0 ? cr(account, value) : dr(account, -value));
+        surplus -= value;
+      }
+      surplus = round2(surplus);
+      if (entryLines.length === 0) throw new LedgerError("لا توجد إيرادات أو مصروفات لإقفالها.");
+      if (surplus !== 0) {
+        entryLines.push(surplus > 0 ? cr(SURPLUS, surplus) : dr(SURPLUS, -surplus));
+      }
+      return {
+        draft: {
+          date: `${found.year}-12-31`,
+          kind: "close_year",
+          memo: `إقفال سنة ${found.year}`,
+          lines: entryLines,
+        },
+        plain: [
+          surplus >= 0
+            ? `يُضاف فائض السنة ${formatMoney(surplus)} إلى الفوائض المتراكمة.`
+            : `يُخصم عجز السنة ${formatMoney(-surplus)} من الفوائض المتراكمة.`,
+          `بعدها لا يمكن التسجيل بتاريخ ${found.year} أو قبله.`,
+        ],
+      };
+    },
+  },
+];
+
+export const KIND_LABELS: Record<EntryKind, string> = {
+  ...(Object.fromEntries(OPERATIONS.map((item) => [item.id, item.title])) as Record<
+    OperationId,
+    string
+  >),
+  salary: "أجور",
+  manual: "قيد محاسبي",
+  migrated: "دفعة سابقة",
+  reversal: "تصحيح",
+};
+
+export function buildOperation(
+  context: OperationContext,
+  id: string,
+  values: Values,
+): Built {
+  const operation = OPERATIONS.find((item) => item.id === id);
+  if (!operation) throw new LedgerError("عملية غير معروفة.");
+  return operation.build(context, values);
+}

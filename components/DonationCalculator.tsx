@@ -26,20 +26,20 @@ export default function DonationCalculator({
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-2xl border border-brand-sand bg-brand-ivory px-4 py-4 reveal-up reveal-delay-1">
           <p className="text-sm text-brand-dark/60">السعر الرسمي للقرص</p>
-          <p className="mt-2 font-display text-3xl text-brand-dark">
+          <p className="mt-2 text-3xl text-brand-dark">
             {formattedBasePrice} {currencyLabel}
           </p>
         </div>
         {showImpactValue ? (
           <div className="rounded-2xl bg-brand-lime/15 p-4 text-sm text-brand-dark/80 reveal-pulse reveal-delay-2">
             <p className="text-sm text-brand-dark/60">قيمة الأثر من هذا المنتج</p>
-            <p className="mt-2 font-display text-3xl text-brand-dark">
+            <p className="mt-2 text-3xl text-brand-dark">
               {formattedImpactValue} {currencyLabel}
             </p>
           </div>
         ) : null}
         <div className="rounded-2xl border border-brand-lime/40 bg-white p-4 text-sm text-brand-dark/80 reveal-up reveal-delay-3">
-          <p className="font-display text-lg text-brand-dark">
+          <p className="text-lg text-brand-dark">
             التبرع الإضافي يبقى متاحاً
           </p>
           <p className="mt-2">

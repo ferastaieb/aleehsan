@@ -3,15 +3,21 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { ADMIN_SALARIES, CASH, COST_OF_SALES, WAGES_DUE } from "@/lib/accounting/chart";
+import { wagesDue } from "@/lib/accounting/context";
+import { LedgerError, addEntry, reverseEntry, round2 } from "@/lib/accounting/engine";
+import { salaryMemo } from "@/lib/accounting/seed";
 import { requireAdmin } from "@/lib/auth";
-import { loadPayroll, savePayroll } from "@/lib/db";
+import { loadPayroll, savePayroll, updateLedger } from "@/lib/db";
 import {
   WORK_DAYS,
+  formatMonth,
   isDateOnly,
   isEmployeeStatus,
   isMonth,
   isTime,
   isWageType,
+  todayInSyria,
 } from "@/lib/employees";
 import type { Employee, Payroll } from "@/lib/types";
 
@@ -50,6 +56,7 @@ function applyFormEdits(employees: Employee[], formData: FormData) {
       ...employee,
       name: readText(formData, field("name"), employee.name),
       role: readText(formData, field("role"), employee.role),
+      work_area: formData.get(field("work_area")) === "admin" ? "admin" : "production",
       phone: readText(formData, field("phone"), employee.phone),
       wage: Number.isFinite(wage) && wage >= 0 ? wage : employee.wage,
       wage_type: isWageType(wageType) ? wageType : employee.wage_type,
@@ -72,7 +79,7 @@ async function loadWithFormEdits(formData: FormData): Promise<Payroll> {
 
 async function persist(payroll: Payroll, query: string): Promise<never> {
   await savePayroll(payroll);
-  revalidatePath("/expenses");
+  revalidatePath(PAGE_PATH);
   redirect(`${PAGE_PATH}?${query}`);
 }
 
@@ -91,6 +98,7 @@ export async function addEmployee(formData: FormData) {
     id,
     name: "",
     role: "",
+    work_area: "production",
     phone: "",
     wage: 0,
     wage_type: "monthly",
@@ -115,45 +123,130 @@ export async function deleteEmployee(employeeId: number, formData: FormData) {
   await persist(payroll, "deleted=1");
 }
 
+/** Saves the payment (or its removal) and its accounting entry together. */
+async function savePayment(
+  formData: FormData,
+  apply: Parameters<typeof updateLedger>[0],
+  query: string,
+): Promise<never> {
+  let problem: string | null = null;
+  try {
+    await updateLedger(apply);
+  } catch (error) {
+    if (!(error instanceof LedgerError)) throw error;
+    problem = error.message;
+  }
+  if (problem) {
+    // Keep the edits typed on the employee cards even when the payment fails.
+    await persist(
+      await loadWithFormEdits(formData),
+      `payment_error=${encodeURIComponent(problem)}#payments`,
+    );
+  }
+  revalidatePath(PAGE_PATH);
+  redirect(`${PAGE_PATH}?${query}`);
+}
+
 export async function addSalaryPayment(formData: FormData) {
   await requireAdmin();
-  const payroll = await loadWithFormEdits(formData);
-
-  const employee = payroll.employees.find(
-    (candidate) => candidate.id === Number(formData.get("payment_employee")),
-  );
-  const amount = Number(formData.get("payment_amount"));
+  const amount = round2(Number(formData.get("payment_amount")));
   const period = formData.get("payment_period");
   const paidOn = formData.get("payment_paid_on");
+  const note = readText(formData, "payment_note", "");
 
-  if (
-    !employee ||
-    !Number.isFinite(amount) ||
-    amount <= 0 ||
-    !isMonth(period) ||
-    !isDateOnly(paidOn)
-  ) {
-    await persist(payroll, "payment_error=1#payments");
-    return;
-  }
+  await savePayment(
+    formData,
+    async (ledger) => {
+      const payroll = await loadWithFormEdits(formData);
+      const employee = payroll.employees.find(
+        (candidate) => candidate.id === Number(formData.get("payment_employee")),
+      );
+      if (
+        !employee ||
+        !Number.isFinite(amount) ||
+        amount <= 0 ||
+        !isMonth(period) ||
+        !isDateOnly(paidOn)
+      ) {
+        throw new LedgerError("اختر الموظف وأدخل مبلغاً أكبر من صفر وتاريخ الدفع.");
+      }
 
-  payroll.payments.push({
-    id: payroll.payments.reduce((maxId, payment) => Math.max(maxId, payment.id), 0) + 1,
-    employee_id: employee.id,
-    employee_name: employee.name || "موظف بدون اسم",
-    amount,
-    period,
-    paid_on: paidOn,
-    note: readText(formData, "payment_note", ""),
-    created_at: new Date().toISOString(),
-  });
+      // Taken from the entries too: a deleted payment's number is not reused.
+      const id =
+        Math.max(
+          0,
+          ...payroll.payments.map((payment) => payment.id),
+          ...ledger.entries.map((entry) => Number(/^salary:(\d+)$/.exec(entry.ref ?? "")?.[1] ?? 0)),
+        ) + 1;
+      const employeeName = employee.name || "موظف بدون اسم";
 
-  await persist(payroll, "payment_added=1#payments");
+      // Wages already charged to batches settle what is owed; the rest is a
+      // cost of its own.
+      const owed =
+        employee.work_area === "admin" ? 0 : Math.min(amount, Math.max(0, wagesDue(ledger)));
+      const rest = round2(amount - owed);
+      const { ledger: next } = addEntry(ledger, {
+        draft: {
+          date: paidOn,
+          memo: salaryMemo(formatMonth(period)),
+          kind: "salary",
+          lines: [
+            { account: WAGES_DUE, debit: owed, credit: 0 },
+            {
+              account: employee.work_area === "admin" ? ADMIN_SALARIES : COST_OF_SALES,
+              debit: rest,
+              credit: 0,
+            },
+            { account: CASH, debit: 0, credit: amount },
+          ].filter((line) => line.debit > 0 || line.credit > 0),
+          party: employeeName,
+          period,
+          ref: `salary:${id}`,
+          ...(note ? { note } : {}),
+        },
+      });
+
+      return {
+        ledger: next,
+        payroll: {
+          ...payroll,
+          payments: [
+            ...payroll.payments,
+            {
+              id,
+              employee_id: employee.id,
+              employee_name: employeeName,
+              amount,
+              period,
+              paid_on: paidOn,
+              note,
+              created_at: new Date().toISOString(),
+            },
+          ],
+        },
+      };
+    },
+    "payment_added=1#payments",
+  );
 }
 
 export async function deleteSalaryPayment(paymentId: number, formData: FormData) {
   await requireAdmin();
-  const payroll = await loadWithFormEdits(formData);
-  payroll.payments = payroll.payments.filter((payment) => payment.id !== paymentId);
-  await persist(payroll, "payment_deleted=1#payments");
+  await savePayment(
+    formData,
+    async (ledger) => {
+      const payroll = await loadWithFormEdits(formData);
+      const entry = ledger.entries.find(
+        (item) => item.ref === `salary:${paymentId}` && item.reversed_by === undefined,
+      );
+      return {
+        ledger: entry ? reverseEntry(ledger, entry.id, todayInSyria()).ledger : ledger,
+        payroll: {
+          ...payroll,
+          payments: payroll.payments.filter((payment) => payment.id !== paymentId),
+        },
+      };
+    },
+    "payment_deleted=1#payments",
+  );
 }

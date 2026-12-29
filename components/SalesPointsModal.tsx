@@ -30,7 +30,7 @@ export default function SalesPointsModal({ points }: SalesPointsModalProps) {
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg text-brand-dark">
+              <h3 className="text-lg text-brand-dark">
                 نقاط البيع
               </h3>
               <button

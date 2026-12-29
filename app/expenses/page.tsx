@@ -1,76 +1,41 @@
+import type { Metadata } from "next";
+
+import AccountsHeader from "@/components/accounts/AccountsHeader";
+import FlowBars from "@/components/FlowBars";
 import LedgerList from "@/components/LedgerList";
-import { getPublicExpenses } from "@/lib/data";
+import Pager, { paginate } from "@/components/Pager";
+import { getBooks } from "@/lib/data";
+import { formatMoney } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "الخارج" };
 
-export default async function ExpensesPage() {
-  const expenseEntries = await getPublicExpenses();
-  const formatter = new Intl.NumberFormat("ar-SA");
-  const formatMoney = (value: number) => `${formatter.format(value)} ليرة`;
+type PageProps = { searchParams: Promise<{ page?: string }> };
 
-  const expensesTotal = expenseEntries.reduce(
-    (total, entry) => total + (entry.amount ?? 0),
-    0,
-  );
-  let biggestExpense: number | null = null;
-  for (const entry of expenseEntries) {
-    if (entry.amount !== null) {
-      biggestExpense =
-        biggestExpense === null
-          ? entry.amount
-          : Math.max(biggestExpense, entry.amount);
-    }
-  }
+export default async function ExpensesPage({ searchParams }: PageProps) {
+  const [{ entries, flow }, params] = await Promise.all([getBooks(), searchParams]);
+  const expenses = entries.filter((entry) => entry.status === "normal" && entry.cash < 0);
+  const { page, pages, items } = paginate(expenses, params.page, 25);
 
   return (
-    <div className="min-h-screen bg-app-background text-app-foreground">
-      <header className="border-b border-brand-dark/10 bg-white/90 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-6 py-10">
-          <p className="text-sm text-brand-dark/60">الشفافية المالية</p>
-          <h1 className="font-display text-3xl text-brand-dark">الخارج</h1>
-          <p className="max-w-3xl text-sm text-brand-dark/70">
-            كل شيء نشتريه وندفعه لتشغيل المبادرة، مسجل هنا بندًا بندًا.
-          </p>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl px-6 py-10">
-        <section className="grid gap-4 md:grid-cols-3">
-          <div className="rounded-2xl border border-brand-sand bg-white p-5 shadow-[0_12px_35px_-25px_rgba(15,46,28,0.35)]">
-            <p className="text-xs text-brand-dark/60">إجمالي المصروفات</p>
-            <p className="mt-2 font-display text-2xl text-brand-dark tabular-nums">
-              {formatMoney(expensesTotal)}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-brand-sand bg-white p-5 shadow-[0_12px_35px_-25px_rgba(15,46,28,0.35)]">
-            <p className="text-xs text-brand-dark/60">أكبر صرف</p>
-            <p className="mt-2 font-display text-2xl text-brand-dark tabular-nums">
-              {biggestExpense === null
-                ? "لا توجد بيانات"
-                : formatMoney(biggestExpense)}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-brand-sand bg-white p-5 shadow-[0_12px_35px_-25px_rgba(15,46,28,0.35)]">
-            <p className="text-xs text-brand-dark/60">عدد البنود</p>
-            <p className="mt-2 font-display text-2xl text-brand-dark tabular-nums">
-              {formatter.format(expenseEntries.length)}
-            </p>
-          </div>
+    <>
+      <AccountsHeader
+        current="/expenses"
+        title="الخارج"
+        intro="كل ما اشتريناه ودفعناه لتشغيل المبادرة، بنداً بنداً. الأجور مجموعة لكل شهر حفاظاً على خصوصية العاملين."
+      />
+      <main className="mx-auto grid max-w-6xl gap-10 px-5 py-10 md:px-6 lg:grid-cols-[1fr_1.5fr]">
+        <section>
+          <p className="text-brand-ink/75">مجموع ما خرج من الصندوق</p>
+          <p className="mb-7 text-4xl font-bold tabular-nums">{formatMoney(flow.totalOut)}</p>
+          <FlowBars items={flow.out} total={flow.totalOut} tone="out" empty="لم يُسجَّل أي مصروف بعد." />
         </section>
-
-        <section className="mt-10">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-2xl font-bold text-brand-dark">
-              المصروفات
-            </h2>
-            <div className="h-px flex-1 mx-6 bg-gradient-to-l from-transparent via-brand-dark/15 to-transparent" />
-          </div>
-          <LedgerList
-            entries={expenseEntries}
-            emptyMessage="لا توجد مصروفات مسجلة بعد."
-          />
+        <section>
+          <h2 className="mb-4 text-2xl font-bold">بالتفصيل، من الأحدث</h2>
+          <LedgerList entries={items} emptyMessage="لم يُسجَّل أي مصروف بعد." />
+          <Pager page={page} pages={pages} hrefFor={(n) => `/expenses?page=${n}`} />
         </section>
       </main>
-    </div>
+    </>
   );
 }

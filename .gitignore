@@ -28,6 +28,7 @@
 /data/*.db-*
 # Private: wages and phone numbers must not reach the public repository.
 /data/payroll.json
+/data/ledger.json
 
 # misc
 .DS_Store

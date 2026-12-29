@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import ScrollToHash from "@/components/ScrollToHash";
@@ -7,6 +6,7 @@ import { loadPayroll } from "@/lib/db";
 import {
   EMPLOYEE_STATUSES,
   WAGE_TYPES,
+  WORK_AREAS,
   WORK_DAYS,
   formatDay,
   formatMonth,
@@ -19,6 +19,7 @@ import {
 } from "@/lib/employees";
 import type { Employee, SalaryPayment } from "@/lib/types";
 
+import AdminHeader from "../AdminHeader";
 import AdminSaveButton from "../AdminSaveButton";
 import ConfirmSubmitButton from "../ConfirmSubmitButton";
 import SavedToast from "../SavedToast";
@@ -31,6 +32,7 @@ import {
 } from "./actions";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "الموظفون", robots: { index: false } };
 
 type EmployeesPageProps = {
   searchParams: Promise<{
@@ -118,25 +120,11 @@ export default async function EmployeesPage({
 
   return (
     <div className="min-h-screen bg-app-background text-app-foreground">
-      <header className="border-b border-brand-dark/10 bg-white/90 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-6 py-8 md:flex-row md:items-center md:justify-between">
-          <div>
-            <p className="text-sm text-brand-dark/60">لوحة الإدارة</p>
-            <h1 className="font-display text-2xl text-brand-dark">
-              الموظفون والأجور وأوقات الدوام
-            </h1>
-            <p className="mt-1 text-xs text-brand-dark/60">
-              هذه البيانات خاصة بالإدارة ولا تظهر للزوار.
-            </p>
-          </div>
-          <Link
-            href="/admin"
-            className="text-sm text-brand-dark/70 underline decoration-brand-lime underline-offset-4"
-          >
-            العودة للوحة الإدارة
-          </Link>
-        </div>
-      </header>
+      <AdminHeader
+        current="/admin/employees"
+        title="الموظفون والأجور"
+        intro="هذه البيانات خاصة بالإدارة. الزوار يرون مجموع أجور كل شهر فقط."
+      />
 
       <main className="mx-auto flex max-w-5xl flex-col gap-8 px-6 py-10">
         <ScrollToHash />
@@ -152,7 +140,7 @@ export default async function EmployeesPage({
               className="rounded-2xl border border-brand-sand bg-white p-5 shadow-[0_12px_35px_-25px_rgba(15,46,28,0.35)]"
             >
               <p className="text-xs text-brand-dark/60">{item.label}</p>
-              <p className="mt-2 font-display text-2xl text-brand-dark tabular-nums">
+              <p className="mt-2 text-2xl font-bold text-brand-dark tabular-nums">
                 {item.value}
               </p>
               <p className="mt-1 text-[11px] text-brand-dark/50">{item.hint}</p>
@@ -162,7 +150,7 @@ export default async function EmployeesPage({
 
         <section className={cardClass}>
           <div className="mb-6">
-            <h2 className="font-display text-xl text-brand-dark">
+            <h2 className="text-xl font-bold text-brand-dark">
               جدول الدوام الأسبوعي
             </h2>
             <p className="text-sm text-brand-dark/60">
@@ -180,7 +168,7 @@ export default async function EmployeesPage({
                   className="flex flex-col gap-2 rounded-2xl border border-brand-sand bg-brand-ivory p-3"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-display font-bold text-brand-dark">
+                    <span className="font-bold text-brand-dark">
                       {day.label}
                     </span>
                     <span className="text-[11px] text-brand-dark/50 tabular-nums">
@@ -228,7 +216,7 @@ export default async function EmployeesPage({
           <section className={cardClass}>
             <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div>
-                <h2 className="font-display text-xl text-brand-dark">
+                <h2 className="text-xl font-bold text-brand-dark">
                   بيانات الموظفين
                 </h2>
                 <p className="text-sm text-brand-dark/60">
@@ -281,7 +269,7 @@ export default async function EmployeesPage({
             currentMonth={currentMonth}
             today={today}
             paidThisMonth={paidThisMonth}
-            showError={params.payment_error === "1"}
+            error={params.payment_error}
           />
         </form>
       </main>
@@ -296,7 +284,7 @@ function PaymentsSection({
   currentMonth,
   today,
   paidThisMonth,
-  showError,
+  error,
 }: {
   employees: Employee[];
   payments: SalaryPayment[];
@@ -304,7 +292,7 @@ function PaymentsSection({
   currentMonth: string;
   today: string;
   paidThisMonth: (employeeId: number) => number;
-  showError: boolean;
+  error?: string;
 }) {
   const expectedThisMonth = activeEmployees.reduce(
     (total, employee) => total + monthlyWage(employee),
@@ -336,12 +324,12 @@ function PaymentsSection({
   return (
     <section id="payments" className={`${cardClass} scroll-mt-6`}>
       <div className="mb-6">
-        <h2 className="font-display text-xl text-brand-dark">
+        <h2 className="text-xl font-bold text-brand-dark">
           سجل دفعات الرواتب
         </h2>
         <p className="text-sm text-brand-dark/60">
-          سجّل كل راتب تدفعه. تعرض صفحة الخارج للزوار مجموع رواتب كل شهر فقط،
-          دون أسماء أو مبالغ فردية.
+          سجّل كل راتب تدفعه، ويُكتب قيده المحاسبي وينقص الصندوق تلقائياً.
+          يرى الزوار مجموع كل شهر فقط، دون أسماء أو مبالغ فردية.
         </p>
       </div>
 
@@ -390,9 +378,9 @@ function PaymentsSection({
         </div>
       ) : null}
 
-      {showError ? (
+      {error ? (
         <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          لم تُسجّل الدفعة: اختر الموظف وأدخل مبلغاً أكبر من صفر وتاريخ الدفع.
+          لم تُحفظ الدفعة: {error}
         </div>
       ) : null}
 
@@ -484,7 +472,7 @@ function PaymentsSection({
               className="overflow-hidden rounded-2xl border border-brand-sand"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2 bg-brand-ivory px-4 py-3">
-                <span className="font-display font-bold text-brand-dark">
+                <span className="font-bold text-brand-dark">
                   {formatMonth(month)}
                 </span>
                 <span className="text-sm text-brand-dark/70 tabular-nums">
@@ -519,7 +507,7 @@ function PaymentsSection({
                     ) : null}
                     <ConfirmSubmitButton
                       formAction={deleteSalaryPayment.bind(null, payment.id)}
-                      confirmMessage={`حذف دفعة ${payment.employee_name} (${formatMoney(payment.amount)})؟`}
+                      confirmMessage={`حذف دفعة ${payment.employee_name} (${formatMoney(payment.amount)})؟ سيعود المبلغ إلى الصندوق بقيد تصحيح.`}
                       className="ms-auto rounded-full border border-red-200 px-3 py-1 text-xs text-red-600 transition hover:bg-red-50"
                     >
                       حذف
@@ -565,7 +553,7 @@ function EmployeeCard({
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="font-display text-lg font-bold text-brand-dark">
+          <p className="text-lg font-bold text-brand-dark">
             {displayName(employee)}
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-brand-dark/60">
@@ -614,6 +602,20 @@ function EmployeeCard({
             placeholder="مثال: تحضير العجين"
             className={inputClass}
           />
+        </label>
+        <label className="flex flex-col gap-2 text-sm">
+          مجال العمل
+          <select
+            name={field("work_area")}
+            defaultValue={employee.work_area}
+            className={inputClass}
+          >
+            {WORK_AREAS.map((area) => (
+              <option key={area.value} value={area.value}>
+                {area.label}
+              </option>
+            ))}
+          </select>
         </label>
         <label className="flex flex-col gap-2 text-sm">
           رقم الهاتف

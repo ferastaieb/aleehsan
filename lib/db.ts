@@ -2,16 +2,23 @@ import "server-only";
 
 import fs from "fs";
 import path from "path";
+import { gunzipSync, gzipSync } from "zlib";
 
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
   GetCommand,
   PutCommand,
+  TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
 
+import { LedgerError, emptyLedger } from "./accounting/engine";
+import { seedLedger } from "./accounting/seed";
+import type { Ledger } from "./accounting/types";
+import { cached, clearCache } from "./cache";
 import {
   WORK_DAYS,
+  formatMonth,
   isDateOnly,
   isEmployeeStatus,
   isMonth,
@@ -38,13 +45,17 @@ const STORE_KEY = "STORE";
 const PAYROLL_KEY = "EMPLOYEES";
 // Kept out of the STORE item so saving settings can't overwrite visits.
 const VISITORS_KEY = "VISITORS";
+// All the books in one item: one read shows everything, one write is atomic.
+const LEDGER_KEY = "LEDGER";
 const DETAILS_TABLE_NAME = "ChartyDetailsTable";
 const DETAILS_KEY = "DETAILS";
 
-const projectDataDir = path.join(process.cwd(), "data");
+const projectDataDir =
+  process.env.CHARTY_DATA_DIR ?? path.join(process.cwd(), "data");
 const projectStorePath = path.join(projectDataDir, "store.json");
 const projectDetailsPath = path.join(projectDataDir, "details.json");
 const projectPayrollPath = path.join(projectDataDir, "payroll.json");
+const projectLedgerPath = path.join(projectDataDir, "ledger.json");
 
 const storeMode =
   process.env.CHARTY_STORE_MODE ??
@@ -556,6 +567,7 @@ export async function loadStore(): Promise<Store> {
 
 /** Never changes the visitor count; use incrementVisitors / setVisitors for that. */
 export async function saveStore(store: Store) {
+  clearCache();
   if (isLocalStore) {
     const visitors = Number(readLocalStoreFile()?.settings?.visitors_count);
     writeLocalStoreFile(
@@ -625,6 +637,7 @@ export async function incrementVisitors(): Promise<void> {
 }
 
 export async function setVisitors(count: number): Promise<void> {
+  clearCache();
   if (isLocalStore) {
     setLocalVisitors(() => count);
     return;
@@ -654,14 +667,6 @@ export async function loadDetails(): Promise<DetailEntry[]> {
     await writeDetailsItem(entries);
   }
   return entries;
-}
-
-export async function saveDetails(entries: DetailEntry[]) {
-  if (isLocalStore) {
-    writeLocalDetailsFile(entries);
-    return;
-  }
-  await writeDetailsItem(entries);
 }
 
 function readLocalPayrollFile(): unknown {
@@ -694,17 +699,17 @@ async function readPayrollItem(): Promise<unknown> {
   return response.Item ?? null;
 }
 
+const payrollPut = (payroll: Payroll) => ({
+  TableName: CHARTY_TABLE_NAME,
+  Item: {
+    pk: PAYROLL_KEY,
+    employees: payroll.employees,
+    payments: payroll.payments,
+  },
+});
+
 async function writePayrollItem(payroll: Payroll): Promise<void> {
-  await docClient.send(
-    new PutCommand({
-      TableName: CHARTY_TABLE_NAME,
-      Item: {
-        pk: PAYROLL_KEY,
-        employees: payroll.employees,
-        payments: payroll.payments,
-      },
-    }),
-  );
+  await docClient.send(new PutCommand(payrollPut(payroll)));
 }
 
 const cleanText = (value: unknown) =>
@@ -755,6 +760,7 @@ function normalizeEmployees(input: unknown): Employee[] {
         id: Number.isFinite(id) ? id : index + 1,
         name: text(raw.name),
         role: text(raw.role),
+        work_area: raw.work_area === "admin" ? "admin" : "production",
         phone: text(raw.phone),
         wage: Number.isFinite(wage) && wage >= 0 ? wage : 0,
         wage_type: isWageType(raw.wage_type) ? raw.wage_type : "monthly",
@@ -786,4 +792,164 @@ export async function savePayroll(payroll: Payroll) {
     return;
   }
   await writePayrollItem(payroll);
+}
+
+/** Settings, stories, gallery and products as visitors see them. */
+export function loadPublicStore(): Promise<Store> {
+  return cached("store", loadStore);
+}
+
+// --- Accounting ---
+
+// DynamoDB refuses items above 400 KB. Compressed, that is about ten
+// thousand entries; stop earlier with a clear message instead of a crash.
+const MAX_LEDGER_BYTES = 380_000;
+
+function normalizeLedger(raw: Partial<Ledger> | null): Ledger | null {
+  if (!raw || !Array.isArray(raw.entries)) return null;
+  const empty = emptyLedger();
+  return {
+    version: Number(raw.version) || 0,
+    entries: raw.entries,
+    accounts: raw.accounts ?? empty.accounts,
+    batches: raw.batches ?? empty.batches,
+    templates: raw.templates ?? empty.templates,
+    settings: { ...empty.settings, ...raw.settings },
+  };
+}
+
+async function readLedger(): Promise<Ledger | null> {
+  if (isLocalStore) {
+    if (!fs.existsSync(projectLedgerPath)) return null;
+    return normalizeLedger(JSON.parse(fs.readFileSync(projectLedgerPath, "utf8")));
+  }
+  const response = await docClient.send(
+    new GetCommand({
+      TableName: CHARTY_TABLE_NAME,
+      Key: { pk: LEDGER_KEY },
+      ConsistentRead: true,
+    }),
+  );
+  if (!response.Item) return null;
+  // Never treat unreadable books as missing: that would start new ones.
+  const books = JSON.parse(
+    gunzipSync(response.Item.books as Uint8Array).toString("utf8"),
+  ) as Partial<Ledger>;
+  const ledger = normalizeLedger({
+    ...books,
+    version: Number(response.Item.version),
+  });
+  if (!ledger) throw new Error("The LEDGER item has no entries list.");
+  return ledger;
+}
+
+/** Returns false when someone else saved first. */
+async function writeLedger(
+  ledger: Ledger,
+  previousVersion: number | null,
+  payroll?: Payroll,
+): Promise<boolean> {
+  if (isLocalStore) {
+    fs.mkdirSync(projectDataDir, { recursive: true });
+    fs.writeFileSync(projectLedgerPath, JSON.stringify(ledger, null, 1), "utf8");
+    if (payroll) writeLocalPayrollFile(payroll);
+    return true;
+  }
+
+  const { version, ...books } = ledger;
+  const packed = gzipSync(JSON.stringify(books), { level: 9 });
+  if (packed.length > MAX_LEDGER_BYTES) {
+    throw new LedgerError("امتلأ دفتر الحسابات ويحتاج إلى أرشفة السنوات القديمة قبل إضافة قيود جديدة.");
+  }
+  const ledgerPut = {
+    TableName: CHARTY_TABLE_NAME,
+    Item: { pk: LEDGER_KEY, version, books: packed },
+    ...(previousVersion === null
+      ? { ConditionExpression: "attribute_not_exists(pk)" }
+      : {
+          ConditionExpression: "version = :previous",
+          ExpressionAttributeValues: { ":previous": previousVersion },
+        }),
+  };
+  try {
+    if (payroll) {
+      await docClient.send(
+        new TransactWriteCommand({
+          TransactItems: [{ Put: ledgerPut }, { Put: payrollPut(payroll) }],
+        }),
+      );
+    } else {
+      await docClient.send(new PutCommand(ledgerPut));
+    }
+    return true;
+  } catch (error) {
+    const { name, CancellationReasons } = error as {
+      name?: string;
+      CancellationReasons?: { Code?: string }[];
+    };
+    if (
+      name === "ConditionalCheckFailedException" ||
+      (name === "TransactionCanceledException" &&
+        CancellationReasons?.some(
+          (reason) =>
+            reason.Code === "ConditionalCheckFailed" ||
+            reason.Code === "TransactionConflict",
+        ))
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/** The books, created from the older payment records on first use. */
+export async function loadLedger(): Promise<Ledger> {
+  const existing = await readLedger();
+  if (existing) return existing;
+
+  const [details, payroll, store] = await Promise.all([
+    loadDetails(),
+    loadPayroll(),
+    loadStore(),
+  ]);
+  const ledger = {
+    ...seedLedger(
+      details,
+      payroll.payments,
+      store.settings.total_surplus,
+      formatMonth,
+    ),
+    version: 1,
+  };
+  if (await writeLedger(ledger, null)) return ledger;
+  const winner = await readLedger();
+  if (!winner) throw new Error("The LEDGER item disappeared while being created.");
+  return winner;
+}
+
+export function loadPublicLedger(): Promise<Ledger> {
+  return cached("ledger", loadLedger);
+}
+
+/**
+ * Applies `change` to the latest books and saves them, retrying when another
+ * admin saved in between. A payroll returned by `change` is saved in the same
+ * transaction, so a salary payment and its entry never drift apart.
+ */
+export async function updateLedger(
+  change: (ledger: Ledger) =>
+    | { ledger: Ledger; payroll?: Payroll }
+    | Promise<{ ledger: Ledger; payroll?: Payroll }>,
+): Promise<Ledger> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const current = await loadLedger();
+    const { ledger, payroll } = await change(current);
+    if (ledger === current && !payroll) return current;
+    const next = { ...ledger, version: current.version + 1 };
+    if (await writeLedger(next, current.version, payroll)) {
+      clearCache();
+      return next;
+    }
+  }
+  throw new LedgerError("هناك من يسجّل في الوقت نفسه. أعد المحاولة بعد لحظات.");
 }
