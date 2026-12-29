@@ -13,10 +13,12 @@ export const DEPRECIATION_TOTAL = "1590";
 export const SUPPLIERS = "2100";
 export const WAGES_DUE = "2200";
 export const SURPLUS = "3100";
+export const OPENING = "3200";
 export const UNVERIFIED = "3900";
 export const SALES = "4100";
 export const DONATIONS_CASH = "4210";
 export const DONATIONS_IN_KIND = "4220";
+export const DONATIONS_WITH_PURCHASE = "4230";
 export const EXCHANGE = "4300";
 export const CHARITY = "5100";
 export const ADMIN_SALARIES = "5200";
@@ -55,6 +57,7 @@ export const BASE_ACCOUNTS: Account[] = [
 
   account("3", "صافي الأصول (الأموال المتراكمة)", "equity", null, "ما يبقى للمبادرة بعد سداد كل التزاماتها.", true),
   account(SURPLUS, "الفوائض المتراكمة", "equity", "3", "فائض السنوات السابقة، ويبقى للعمل الخيري."),
+  account(OPENING, "رصيد افتتاحي", "equity", "3", "ما كان موجوداً قبل بدء هذا النظام ولم تُسجَّل تفاصيله، وأكثره من المبيعات السابقة."),
   account(UNVERIFIED, "أرصدة سابقة قيد التدقيق", "equity", "3", "أموال من فترة ما قبل هذا النظام لم يُفصَّل مصدرها بعد."),
 
   account("4", "الإيرادات", "revenue", null, "كل ما كسبته المبادرة أو تُبرّع به لها.", true),
@@ -62,6 +65,7 @@ export const BASE_ACCOUNTS: Account[] = [
   account("4200", "إيرادات تبرعات", "revenue", "4", "ما قدّمه المتبرعون.", true),
   account(DONATIONS_CASH, "تبرعات نقدية", "revenue", "4200", "تبرعات بالمال."),
   account(DONATIONS_IN_KIND, "تبرعات عينية", "revenue", "4200", "مواد أو معدات أو خدمات بدل المال."),
+  account(DONATIONS_WITH_PURCHASE, "تبرعات مع شراء", "revenue", "4200", "مبالغ دفعها مشترون ثمناً للبضاعة ومعه تبرع، مسجّلة كاملة."),
   account(EXCHANGE, "فروق تصريف العملة", "revenue", "4", "ربح أو خسارة من تغيّر سعر الدولار بين شرائه وبيعه."),
 
   account("5", "المصروفات", "expense", null, "كل ما استُهلك أو صُرف.", true),

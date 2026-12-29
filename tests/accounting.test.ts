@@ -20,10 +20,12 @@ import {
   type OperationId,
   type Values,
 } from "../lib/accounting/operations";
-import { operationContext } from "../lib/accounting/context";
+import { operationContext, staffBalances } from "../lib/accounting/context";
 import { cashFlow, publicEntries } from "../lib/accounting/public";
 import { seedLedger } from "../lib/accounting/seed";
 import type { Ledger } from "../lib/accounting/types";
+import type { Employee } from "../lib/types";
+import { whatsappHref } from "../lib/contact";
 import { formatMonth } from "../lib/employees";
 import { parseNumber } from "../lib/format";
 
@@ -300,6 +302,51 @@ test("selling by the bag takes its pieces from stock", () => {
   assert.equal(balance(ledger, "4100"), -1800);
   assert.equal(computeState(ledger).stock["1"].qty, 79);
   assert.match(ledger.entries.at(-1)!.memo, /٣ أكياس/);
+});
+
+test("each batch adds a wage to its workers' accounts until they are paid", () => {
+  const worker = (id: number, status: Employee["status"] = "active"): Employee => ({
+    id, status, name: `عامل سري ${id}`, role: "", work_area: "production", phone: "", wage: 1000,
+    wage_type: "batch", work_days: [], start_time: "09:00", end_time: "17:00", hire_date: "",
+    notes: "", created_at: "",
+  });
+  const staff = [worker(1), worker(2), worker(3, "paused")];
+  const go = (ledger: Ledger, id: OperationId, values: Values) =>
+    addEntry(ledger, buildOperation(
+      operationContext(ledger, PRODUCTS, TODAY, staff), id, { date: TODAY, ...values },
+    )).ledger;
+
+  let ledger = go(emptyLedger(), "donation_cash", { amount: "9000" });
+  ledger = go(ledger, "buy_materials", { what: "raw", amount: "600", pay: "cash" });
+  ledger = go(ledger, "start_batch", { product: "1", raw: "600", staff: "1,2", wages: "50", wages_from: "cash" });
+  assert.equal(balance(ledger, "2200"), -2000);
+  assert.equal(balance(ledger, "1100"), 8350);
+  assert.equal(computeState(ledger).batches[0].cost, 2650);
+  assert.equal(computeState(ledger).batches[0].parts.wages, 2050);
+  ledger = go(ledger, "add_batch_cost", { batch: "1", staff: "2" });
+  assert.deepEqual([...staffBalances(ledger)], [[1, 1000], [2, 2000]]);
+  assert.throws(() => go(ledger, "start_batch", { product: "1", staff: "3" }), /الموظفين/);
+  assert.ok(!JSON.stringify(publicEntries(ledger)).includes("سري"));
+
+  const undone = reverseEntry(ledger, ledger.entries.at(-1)!.id, TODAY).ledger;
+  assert.deepEqual([...staffBalances(undone)], [[1, 1000], [2, 1000]]);
+
+  // Wages owed for a month and paid later stay one public line, without staff.
+  const period = "2026-11";
+  const owed = addEntry(ledger, { draft: { date: TODAY, memo: "مكافأة", kind: "wage_due", period, party: "سري", staff: [{ id: 1, amount: 300 }], lines: [
+    { account: "5400", debit: 300, credit: 0 }, { account: "2200", debit: 0, credit: 300 },
+  ] } }).ledger;
+  const month = publicEntries(owed).find((entry) => entry.id === `أجور ${period}`);
+  assert.equal(month?.cash, 0, "owed wages have not left the box");
+  assert.ok(!JSON.stringify(month).includes("سري") && !JSON.stringify(month).includes("staff"));
+});
+
+test("WhatsApp links are for mobile numbers only", () => {
+  assert.equal(whatsappHref("0947 511 335"), "https://wa.me/963947511335");
+  assert.equal(whatsappHref("+963947511335"), "https://wa.me/963947511335");
+  assert.equal(whatsappHref("٠٩٤٧٥١١٣٣٥"), "https://wa.me/963947511335");
+  assert.equal(whatsappHref("7230250"), null);
+  assert.equal(whatsappHref("011 7230250"), null);
 });
 
 test("numbers are read however they are typed", () => {

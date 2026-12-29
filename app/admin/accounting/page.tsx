@@ -25,7 +25,7 @@ import { buildTree, computeState, round2 } from "@/lib/accounting/engine";
 import { KIND_LABELS } from "@/lib/accounting/operations";
 import type { Account, Entry, Ledger, LedgerState } from "@/lib/accounting/types";
 import { isAdmin } from "@/lib/auth";
-import { loadLedger, loadStore } from "@/lib/db";
+import { loadLedger, loadPayroll, loadStore } from "@/lib/db";
 import { formatDay, todayInSyria } from "@/lib/employees";
 import { formatDollars, formatMoney, formatNumber, formatPieces, formatWhole } from "@/lib/format";
 
@@ -59,6 +59,7 @@ export default async function AccountingPage({ searchParams }: PageProps) {
   const params = await searchParams;
   const tab = TABS.find((item) => item.id === params.tab)?.id ?? "simple";
   const [ledger, store] = await Promise.all([loadLedger(), loadStore()]);
+  const employees = tab === "simple" ? (await loadPayroll()).employees : [];
   const today = todayInSyria();
   const state = computeState(ledger);
   const chart = fullChart(ledger.accounts);
@@ -117,7 +118,7 @@ export default async function AccountingPage({ searchParams }: PageProps) {
               </p>
             ) : null}
             <SimpleDesk
-              context={operationContext(ledger, store.products, today)}
+              context={operationContext(ledger, store.products, today, employees)}
               accountNames={chart.map((item) => [item.code, item.name])}
             />
           </>

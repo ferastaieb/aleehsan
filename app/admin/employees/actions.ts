@@ -4,11 +4,11 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { ADMIN_SALARIES, CASH, COST_OF_SALES, WAGES_DUE } from "@/lib/accounting/chart";
-import { wagesDue } from "@/lib/accounting/context";
+import { staffBalances, wagesDue } from "@/lib/accounting/context";
 import { LedgerError, addEntry, reverseEntry, round2 } from "@/lib/accounting/engine";
 import { salaryMemo } from "@/lib/accounting/seed";
 import { requireAdmin } from "@/lib/auth";
-import { loadPayroll, savePayroll, updateLedger } from "@/lib/db";
+import { loadLedger, loadPayroll, savePayroll, updateLedger } from "@/lib/db";
 import {
   WORK_DAYS,
   formatMonth,
@@ -100,8 +100,8 @@ export async function addEmployee(formData: FormData) {
     role: "",
     work_area: "production",
     phone: "",
-    wage: 0,
-    wage_type: "monthly",
+    wage: 1000,
+    wage_type: "batch",
     work_days: ["sat", "sun", "mon", "tue", "wed", "thu"],
     start_time: "09:00",
     end_time: "17:00",
@@ -116,7 +116,13 @@ export async function addEmployee(formData: FormData) {
 
 export async function deleteEmployee(employeeId: number, formData: FormData) {
   await requireAdmin();
-  const payroll = await loadWithFormEdits(formData);
+  const [payroll, ledger] = await Promise.all([loadWithFormEdits(formData), loadLedger()]);
+  if ((staffBalances(ledger).get(employeeId) ?? 0) !== 0) {
+    await persist(
+      payroll,
+      `payment_error=${encodeURIComponent("لهذا الموظف حساب غير مسدّد. سدّده أولاً أو غيّر حالته إلى «متوقف».")}#payments`,
+    );
+  }
   payroll.employees = payroll.employees.filter(
     (employee) => employee.id !== employeeId,
   );
@@ -182,8 +188,18 @@ export async function addSalaryPayment(formData: FormData) {
 
       // Wages already charged to batches settle what is owed; the rest is a
       // cost of its own.
+      const balances = staffBalances(ledger);
+      const ownDue = Math.max(0, balances.get(employee.id) ?? 0);
+      const unnamedDue = round2(
+        wagesDue(ledger) - [...balances.values()].reduce((sum, value) => sum + value, 0),
+      );
+      // Whoever is paid by the batch settles an account: paying more than is
+      // owed is an advance on the next batches, not a new cost.
+      const own = employee.wage_type === "batch" ? amount : Math.min(amount, ownDue);
       const owed =
-        employee.work_area === "admin" ? 0 : Math.min(amount, Math.max(0, wagesDue(ledger)));
+        employee.work_area === "admin"
+          ? own
+          : round2(own + Math.min(amount - own, Math.max(0, unnamedDue)));
       const rest = round2(amount - owed);
       const { ledger: next } = addEntry(ledger, {
         draft: {
@@ -202,6 +218,7 @@ export async function addSalaryPayment(formData: FormData) {
           party: employeeName,
           period,
           ref: `salary:${id}`,
+          ...(own > 0 ? { staff: [{ id: employee.id, amount: -own }] } : {}),
           ...(note ? { note } : {}),
         },
       });
@@ -248,5 +265,72 @@ export async function deleteSalaryPayment(paymentId: number, formData: FormData)
       };
     },
     "payment_deleted=1#payments",
+  );
+}
+
+const WAGE_CHANGES = {
+  bonus: { memo: "مكافأة", sign: 1 },
+  deduction: { memo: "خصم", sign: -1 },
+  due: { memo: "أجور مستحقة", sign: 1 },
+};
+
+/** Adds a bonus, a deduction or unrecorded work to one employee's account. */
+export async function addWageChange(formData: FormData) {
+  await requireAdmin();
+  const type = String(formData.get("change_type"));
+  const change = Object.hasOwn(WAGE_CHANGES, type)
+    ? WAGE_CHANGES[type as keyof typeof WAGE_CHANGES]
+    : null;
+  const amount = round2(Number(formData.get("change_amount")));
+  const date = formData.get("change_date");
+  const reason = readText(formData, "change_reason", "");
+
+  await savePayment(
+    formData,
+    async (ledger) => {
+      const payroll = await loadWithFormEdits(formData);
+      const employee = payroll.employees.find(
+        (candidate) => candidate.id === Number(formData.get("change_employee")),
+      );
+      if (!employee || !change || !Number.isFinite(amount) || amount <= 0 || !isDateOnly(date)) {
+        throw new LedgerError("اختر الموظف والنوع، وأدخل مبلغاً أكبر من صفر والتاريخ.");
+      }
+      if (date > todayInSyria()) throw new LedgerError("التاريخ في المستقبل.");
+      const cost = employee.work_area === "admin" ? ADMIN_SALARIES : COST_OF_SALES;
+      const [debit, credit] = change.sign > 0 ? [cost, WAGES_DUE] : [WAGES_DUE, cost];
+      const { ledger: next } = addEntry(ledger, {
+        draft: {
+          date,
+          memo: change.memo,
+          kind: "wage_due",
+          lines: [
+            { account: debit, debit: amount, credit: 0 },
+            { account: credit, debit: 0, credit: amount },
+          ],
+          staff: [{ id: employee.id, amount: change.sign * amount }],
+          party: employee.name || "موظف بدون اسم",
+          period: date.slice(0, 7),
+          ...(reason ? { note: reason } : {}),
+        },
+      });
+      return { ledger: next, payroll };
+    },
+    "change_added=1#accounts",
+  );
+}
+
+export async function cancelWageChange(entryId: number, formData: FormData) {
+  await requireAdmin();
+  await savePayment(
+    formData,
+    async (ledger) => {
+      const entry = ledger.entries.find((item) => item.id === entryId);
+      if (entry?.kind !== "wage_due") throw new LedgerError("هذه الحركة غير موجودة.");
+      return {
+        ledger: reverseEntry(ledger, entryId, todayInSyria()).ledger,
+        payroll: await loadWithFormEdits(formData),
+      };
+    },
+    "change_added=1#accounts",
   );
 }

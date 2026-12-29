@@ -68,6 +68,8 @@ export type OperationContext = {
     pack_size: number;
     pack_price: number;
   }[];
+  /** Employees paid by the batch, and their wage for one. */
+  staff: { id: number; name: string; wage: number }[];
   /** Dollars held. */
   usd: number;
   /** The exchange rate used last, as a suggestion. */
@@ -84,7 +86,7 @@ export type Field = {
   name: string;
   label: string;
   hint?: (context: OperationContext, values: Values) => string | null;
-  type: "money" | "count" | "text" | "date" | "choice" | "product" | "batch" | "year";
+  type: "money" | "count" | "text" | "date" | "choice" | "product" | "batch" | "year" | "staff";
   options?: { value: string; label: string }[];
   optional?: boolean;
   initial?: (context: OperationContext, values: Values) => string;
@@ -297,10 +299,38 @@ export function wearPerBatch(context: OperationContext) {
   );
 }
 
-const batchCostFields: Field[] = [
+const staffField = (preselected: boolean): Field => ({
+  name: "staff",
+  label: "من عمل على هذا العيار؟",
+  type: "staff",
+  optional: true,
+  initial: (context) =>
+    preselected ? context.staff.map((person) => person.id).join(",") : "",
+  hint: (context, values) => {
+    const total = round2(chosenStaff(context, values).reduce((sum, { wage }) => sum + wage, 0));
+    return total > 0
+      ? `تُضاف ${formatMoney(total)} إلى حساباتهم، وتُدفع لاحقاً من صفحة الموظفين.`
+      : "لم تختر أحداً، فلا يُسجَّل أجر لأي موظف.";
+  },
+  when: (_values, context) => context.staff.length > 0,
+});
+
+function chosenStaff(context: OperationContext, values: Values) {
+  return text(values, "staff")
+    .split(",")
+    .filter(Boolean)
+    .map((id) => {
+      const person = context.staff.find((item) => String(item.id) === id);
+      if (!person) throw new LedgerError("تغيّرت قائمة الموظفين. حدّث الصفحة وأعد المحاولة.");
+      return person;
+    });
+}
+
+const batchCostFields = (allStaff: boolean): Field[] => [
   money("raw", "قيمة المواد الأولية المستعملة", { optional: true, hint: available(RAW) }),
   money("packaging", "قيمة مواد التغليف المستعملة", { optional: true, hint: available(PACKAGING) }),
-  money("wages", "أجور الإنتاج", { optional: true }),
+  staffField(allStaff),
+  money("wages", "أجور لعاملين غير مسجّلين كموظفين", { optional: true }),
   choice(
     "wages_from",
     "كيف تُدفع هذه الأجور؟",
@@ -312,27 +342,38 @@ const batchCostFields: Field[] = [
   ),
 ];
 
-function batchCosts(values: Values) {
+function batchCosts(context: OperationContext, values: Values) {
+  const staff = chosenStaff(context, values).filter(({ wage }) => wage > 0);
+  const staffPay = round2(staff.reduce((sum, { wage }) => sum + wage, 0));
   const raw = amount(values, "raw", "قيمة المواد الأولية", true);
   const packaging = amount(values, "packaging", "قيمة مواد التغليف", true);
   const wages = amount(values, "wages", "الأجور", true);
   const wear = amount(values, "wear", "حصة المعدات", true);
-  const total = round2(raw + packaging + wages + wear);
+  const total = round2(raw + packaging + staffPay + wages + wear);
   if (total === 0) throw new LedgerError("أدخل تكلفة واحدة على الأقل: مواد أو أجور.");
-  const wagesAccount = values.wages_from === "cash" ? CASH : WAGES_DUE;
+  const paidNow = values.wages_from === "cash" ? wages : 0;
   return {
     total,
     lines: lines(
       dr(WIP, total),
       cr(RAW, raw),
       cr(PACKAGING, packaging),
-      cr(wagesAccount, wages),
+      cr(WAGES_DUE, staffPay + wages - paidNow),
+      cr(CASH, paidNow),
       cr(DEPRECIATION_TOTAL, wear),
     ),
+    people:
+      staff.length > 0
+        ? {
+            staff: staff.map(({ id, wage }) => ({ id, amount: wage })),
+            party: staff.map(({ name }) => name).join("، "),
+          }
+        : {},
     plain: [
       raw + packaging > 0 && `تخرج من المخزون مواد بقيمة ${formatMoney(round2(raw + packaging))}.`,
+      ...staff.map(({ name, wage }) => `يُضاف ${formatMoney(wage)} إلى حساب ${name}.`),
       wages > 0 &&
-        (wagesAccount === CASH
+        (paidNow > 0
           ? `تُدفع أجور ${formatMoney(wages)} من الصندوق.`
           : `تُسجَّل أجور ${formatMoney(wages)} مستحقةً، وتُدفع من صفحة الموظفين.`),
       wear > 0 && `يتحمّل العيار ${formatMoney(wear)} من استهلاك المعدات.`,
@@ -374,7 +415,7 @@ export const OPERATIONS: Operation[] = [
       {
         title: "كم كلّف؟",
         fields: [
-          ...batchCostFields,
+          ...batchCostFields(true),
           money("wear", "حصة العيار من استهلاك المعدات", {
             optional: true,
             initial: (context) => {
@@ -393,10 +434,11 @@ export const OPERATIONS: Operation[] = [
     build: (context, values) => {
       const item = product(context, values);
       const name = text(values, "name") || `عيار ${formatWhole(context.nextBatch)}`;
-      const costs = batchCosts(values);
+      const costs = batchCosts(context, values);
       return {
         draft: {
           ...common(values),
+          ...costs.people,
           kind: "start_batch",
           memo: `بدء ${name} – ${item.name}`,
           lines: costs.lines,
@@ -421,7 +463,7 @@ export const OPERATIONS: Operation[] = [
         title: "أي عيار، وما الذي زاد؟",
         fields: [
           { name: "batch", label: "العيار", type: "batch" },
-          ...batchCostFields,
+          ...batchCostFields(false),
           dateField,
           noteField,
         ],
@@ -429,10 +471,11 @@ export const OPERATIONS: Operation[] = [
     ],
     build: (context, values) => {
       const batch = openBatch(context, values);
-      const costs = batchCosts(values);
+      const costs = batchCosts(context, values);
       return {
         draft: {
           ...common(values),
+          ...costs.people,
           kind: "add_batch_cost",
           memo: `تكلفة إضافية على ${batch.name}`,
           lines: costs.lines,
@@ -1305,6 +1348,7 @@ export const KIND_LABELS: Record<EntryKind, string> = {
     string
   >),
   salary: "أجور",
+  wage_due: "أجور مستحقة",
   manual: "قيد محاسبي",
   migrated: "دفعة سابقة",
   reversal: "تصحيح",

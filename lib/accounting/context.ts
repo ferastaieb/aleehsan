@@ -1,6 +1,7 @@
 import { WAGES_DUE } from "./chart";
 import { computeState, openResults, round2 } from "./engine";
 import type { OperationContext } from "./operations";
+import type { Employee } from "../types";
 import type { Ledger } from "./types";
 
 /** The few figures the guided steps need, instead of the whole journal. */
@@ -8,6 +9,7 @@ export function operationContext(
   ledger: Ledger,
   products: OperationContext["products"],
   today: string,
+  employees: Employee[] = [],
 ): OperationContext {
   const state = computeState(ledger);
   const currentYear = Number(today.slice(0, 4));
@@ -31,6 +33,9 @@ export function operationContext(
       pack_size,
       pack_price,
     })),
+    staff: employees
+      .filter((employee) => employee.status === "active" && employee.wage_type === "batch")
+      .map(({ id, name, wage }) => ({ id, name: name || "موظف بدون اسم", wage })),
     usd: state.usd,
     lastRate: ledger.entries.findLast((entry) => entry.rate !== undefined)?.rate ?? null,
     openBatches: state.batches
@@ -46,4 +51,15 @@ export function operationContext(
 /** Wages already charged to batches but not paid yet. */
 export function wagesDue(ledger: Ledger): number {
   return round2(-(computeState(ledger).balances[WAGES_DUE] ?? 0));
+}
+
+/** What each employee is owed; negative when paid in advance. */
+export function staffBalances(ledger: Ledger): Map<number, number> {
+  const balances = new Map<number, number>();
+  for (const entry of ledger.entries) {
+    for (const { id, amount } of entry.staff ?? []) {
+      balances.set(id, round2((balances.get(id) ?? 0) + amount));
+    }
+  }
+  return balances;
 }

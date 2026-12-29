@@ -35,6 +35,7 @@ export type EntryKind =
   | "give_products"
   | "pay_expense"
   | "salary"
+  | "wage_due"
   | "count_cash"
   | "buy_usd"
   | "sell_usd"
@@ -67,6 +68,8 @@ export type EntryDraft = {
   party?: string;
   /** Private. */
   note?: string;
+  /** Private: change in what each employee is owed. Positive means owed more. */
+  staff?: { id: number; amount: number }[];
   /** Month a salary is for, "YYYY-MM". */
   period?: string;
   /** Record this entry came from, e.g. "salary:3" or "detail:2". */

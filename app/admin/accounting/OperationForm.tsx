@@ -86,6 +86,40 @@ function FieldInput({
     );
   }
 
+  if (field.type === "staff") {
+    const chosen = new Set(values[field.name].split(",").filter(Boolean));
+    return (
+      <fieldset aria-describedby={hint ? `${id}-hint` : undefined}>
+        <legend className="mb-2 font-medium">{field.label}</legend>
+        <div className="flex flex-wrap gap-2">
+          {context.staff.map((person) => (
+            <label
+              key={person.id}
+              className="inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-xl border border-brand-ink/25 bg-white px-4 has-checked:border-brand-dark has-checked:bg-brand-lime"
+            >
+              <input
+                type="checkbox"
+                name={id}
+                value={person.id}
+                checked={chosen.has(String(person.id))}
+                onChange={(event) => {
+                  if (event.target.checked) chosen.add(String(person.id));
+                  else chosen.delete(String(person.id));
+                  onChange([...chosen].join(","));
+                }}
+                className="h-4 w-4 accent-brand-dark"
+              />
+              {person.name}
+            </label>
+          ))}
+        </div>
+        {hint ? (
+          <p id={`${id}-hint`} className="mt-1.5 text-sm text-brand-ink/75">{hint}</p>
+        ) : null}
+      </fieldset>
+    );
+  }
+
   const lists: Partial<Record<Field["type"], { value: string; label: string }[]>> = {
     product: context.products.map((item) => ({ value: String(item.id), label: item.name })),
     batch: context.openBatches.map((item) => ({ value: String(item.id), label: item.name })),

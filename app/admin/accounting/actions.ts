@@ -6,7 +6,7 @@ import { operationContext } from "@/lib/accounting/context";
 import { LedgerError, addEntry, reverseEntry, round2 } from "@/lib/accounting/engine";
 import { buildOperation, type Values } from "@/lib/accounting/operations";
 import type { Entry, Ledger } from "@/lib/accounting/types";
-import { loadStore, updateLedger } from "@/lib/db";
+import { loadPayroll, loadStore, updateLedger } from "@/lib/db";
 import { todayInSyria } from "@/lib/employees";
 import { parseNumber } from "@/lib/format";
 
@@ -49,11 +49,18 @@ export async function runOperation(
   const values = Object.fromEntries(
     Object.entries(input).map(([name, value]) => [name, clean(value)]),
   );
-  // Read outside `change`: products live in another record.
-  const products = (await isAdmin()) ? (await loadStore()).products : [];
+  // Read outside `change`: products and employees live in other records.
+  const [products, employees] = (await isAdmin())
+    ? await Promise.all([
+        loadStore().then((store) => store.products),
+        id === "start_batch" || id === "add_batch_cost"
+          ? loadPayroll().then((payroll) => payroll.employees)
+          : [],
+      ])
+    : [[], []];
   return change((ledger) => {
     const built = buildOperation(
-      operationContext(ledger, products, todayInSyria()),
+      operationContext(ledger, products, todayInSyria(), employees),
       id,
       values,
     );

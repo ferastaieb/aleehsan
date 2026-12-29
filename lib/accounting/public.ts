@@ -6,8 +6,10 @@ import {
   CHARITY,
   COST_OF_SALES,
   DONATIONS_CASH,
+  DONATIONS_WITH_PURCHASE,
   EQUIPMENT,
   EXCHANGE,
+  OPENING,
   PACKAGING,
   RAW,
   RECEIVABLES,
@@ -58,11 +60,12 @@ export function publicEntries(ledger: Ledger): PublicEntry[] {
   const entries: PublicEntry[] = [];
 
   for (const entry of ledger.entries) {
-    if (originalKind(entry, byId) === "salary") {
+    const kind = originalKind(entry, byId);
+    if (kind === "salary" || kind === "wage_due") {
       const period = entry.period ?? entry.date.slice(0, 7);
       const month = months.get(period) ?? { date: entry.date, net: new Map() };
       // A deleted payment must not leave a trace in the month's date.
-      if (entry.kind === "salary" && entry.reversed_by === undefined && entry.date > month.date) {
+      if (entry.kind !== "reversal" && entry.reversed_by === undefined && entry.date > month.date) {
         month.date = entry.date;
       }
       for (const line of entry.lines) {
@@ -127,6 +130,8 @@ const IN_LABELS: Record<string, string> = {
   [SALES]: "بيع المنتجات",
   [RECEIVABLES]: "بيع المنتجات",
   [DONATIONS_CASH]: "تبرعات",
+  [DONATIONS_WITH_PURCHASE]: "تبرعات مع شراء",
+  [OPENING]: "رصيد افتتاحي",
   [UNVERIFIED]: "أرصدة سابقة قيد التدقيق",
 };
 const OUT_LABELS: Record<string, string> = {

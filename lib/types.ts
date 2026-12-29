@@ -63,7 +63,13 @@ export type Store = {
   products: Product[];
 };
 
-export type WageType = "monthly" | "weekly" | "daily" | "hourly";
+export type WageType =
+  /** For each batch worked on; kept on account until paid. */
+  | "batch"
+  | "monthly"
+  | "weekly"
+  | "daily"
+  | "hourly";
 
 export type EmployeeStatus = "active" | "paused";
 

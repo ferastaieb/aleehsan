@@ -2,7 +2,10 @@ import { redirect } from "next/navigation";
 
 import ScrollToHash from "@/components/ScrollToHash";
 import { isAdmin } from "@/lib/auth";
-import { loadPayroll } from "@/lib/db";
+import { staffBalances } from "@/lib/accounting/context";
+import { KIND_LABELS } from "@/lib/accounting/operations";
+import type { Ledger } from "@/lib/accounting/types";
+import { loadLedger, loadPayroll } from "@/lib/db";
 import {
   EMPLOYEE_STATUSES,
   WAGE_TYPES,
@@ -26,6 +29,8 @@ import SavedToast from "../SavedToast";
 import {
   addEmployee,
   addSalaryPayment,
+  addWageChange,
+  cancelWageChange,
   deleteEmployee,
   deleteSalaryPayment,
   saveEmployeesForm,
@@ -42,6 +47,7 @@ type EmployeesPageProps = {
     payment_added?: string;
     payment_deleted?: string;
     payment_error?: string;
+    change_added?: string;
   }>;
 };
 
@@ -78,7 +84,9 @@ export default async function EmployeesPage({
 
   const params = await searchParams;
   const newEmployeeId = Number(params.new);
-  const { employees, payments } = await loadPayroll();
+  const [{ employees, payments }, ledger] = await Promise.all([loadPayroll(), loadLedger()]);
+  const balances = staffBalances(ledger);
+  const totalOwed = [...balances.values()].reduce((sum, value) => sum + Math.max(0, value), 0);
   const activeEmployees = employees.filter(
     (employee) => employee.status === "active",
   );
@@ -112,9 +120,14 @@ export default async function EmployeesPage({
       hint: "مجموع ساعات الموظفين على رأس العمل",
     },
     {
+      label: "مستحق للموظفين الآن",
+      value: formatMoney(totalOwed),
+      hint: "أجور ومكافآت لم تُدفع بعد",
+    },
+    {
       label: "تقدير الأجور الشهرية",
       value: formatMoney(totalMonthlyWages),
-      hint: "الأجور الأسبوعية واليومية وبالساعة محوّلة لشهر تقريبي",
+      hint: "أجر العيار محسوب على ٣ إلى ٤ عيارات في الأسبوع",
     },
   ];
 
@@ -131,9 +144,10 @@ export default async function EmployeesPage({
         <SavedToast show={params.saved === "1"} message="تم حفظ بيانات الموظفين." />
         <SavedToast show={params.deleted === "1"} message="تم حذف الموظف." />
         <SavedToast show={params.payment_added === "1"} message="تم تسجيل الدفعة." />
+        <SavedToast show={params.change_added === "1"} message="تم تحديث حساب الموظف." />
         <SavedToast show={params.payment_deleted === "1"} message="تم حذف الدفعة." />
 
-        <section className="grid gap-4 md:grid-cols-3">
+        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {summary.map((item) => (
             <div
               key={item.label}
@@ -244,6 +258,7 @@ export default async function EmployeesPage({
                     employee={employee}
                     isNew={employee.id === newEmployeeId}
                     paidThisMonth={paidThisMonth(employee.id)}
+                    owed={balances.get(employee.id) ?? 0}
                   />
                 ))}
               </div>
@@ -262,10 +277,15 @@ export default async function EmployeesPage({
             </section>
           ) : null}
 
+          {employees.length > 0 ? (
+            <AccountsSection employees={employees} ledger={ledger} balances={balances} today={today} />
+          ) : null}
+
           <PaymentsSection
+            balances={balances}
             employees={employees}
             payments={payments}
-            activeEmployees={activeEmployees}
+            activeEmployees={activeEmployees.filter((employee) => employee.wage_type !== "batch")}
             currentMonth={currentMonth}
             today={today}
             paidThisMonth={paidThisMonth}
@@ -277,7 +297,153 @@ export default async function EmployeesPage({
   );
 }
 
+const ENTRIES_SHOWN = 12;
+
+/** What each employee is owed, what made it up, and bonuses and deductions. */
+function AccountsSection({
+  employees,
+  ledger,
+  balances,
+  today,
+}: {
+  employees: Employee[];
+  ledger: Ledger;
+  balances: Map<number, number>;
+  today: string;
+}) {
+  const moves = new Map<number, { amount: number; entry: Ledger["entries"][number] }[]>();
+  for (const entry of ledger.entries) {
+    if (entry.reversed_by !== undefined || entry.kind === "reversal") continue;
+    for (const { id, amount } of entry.staff ?? []) {
+      moves.set(id, [{ amount, entry }, ...(moves.get(id) ?? [])]);
+    }
+  }
+
+  return (
+    <section id="accounts" className={`${cardClass} scroll-mt-6`}>
+      <div className="mb-6">
+        <h2 className="text-xl font-bold text-brand-dark">حسابات الموظفين</h2>
+        <p className="text-sm text-brand-dark/60">
+          عند «بدء عيار جديد» يُضاف أجر العيار إلى حساب كل موظف عمل عليه، ويبقى
+          مستحقاً له حتى تسجّل دفعه في الأسفل.
+        </p>
+      </div>
+
+      <ul className="grid gap-3">
+        {employees.map((employee) => {
+          const balance = balances.get(employee.id) ?? 0;
+          const list = moves.get(employee.id) ?? [];
+          return (
+            <li key={employee.id} className="rounded-2xl border border-brand-sand bg-brand-ivory p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="font-bold text-brand-dark">{displayName(employee)}</span>
+                <span className="font-semibold text-brand-dark tabular-nums">
+                  {balance > 0
+                    ? `له ${formatMoney(balance)}`
+                    : balance < 0
+                      ? `سلفة عليه ${formatMoney(-balance)}`
+                      : "الحساب مسدّد"}
+                </span>
+              </div>
+              {list.length > 0 ? (
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-sm text-brand-dark/70">آخر الحركات</summary>
+                  <ul className="mt-2 divide-y divide-brand-sand rounded-xl bg-white px-4">
+                    {list.slice(0, ENTRIES_SHOWN).map(({ amount, entry }) => (
+                      <li key={entry.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm">
+                        <span className="font-semibold text-brand-dark tabular-nums">
+                          {amount > 0 ? "+" : "−"} {formatMoney(Math.abs(amount))}
+                        </span>
+                        <span className="text-brand-dark">
+                          {entry.kind === "salary" ? `${KIND_LABELS.salary} مدفوعة` : entry.memo}
+                        </span>
+                        <span className="text-xs text-brand-dark/60">{formatDay(entry.date)}</span>
+                        {entry.note ? (
+                          <span className="text-xs text-brand-dark/60">· {entry.note}</span>
+                        ) : null}
+                        {entry.kind === "wage_due" ? (
+                          <ConfirmSubmitButton
+                            formAction={cancelWageChange.bind(null, entry.id)}
+                            confirmMessage={`إلغاء «${entry.memo}» بقيمة ${formatMoney(Math.abs(amount))} من حساب ${displayName(employee)}؟`}
+                            className="ms-auto rounded-full border border-red-200 px-3 py-1 text-xs text-red-600 transition hover:bg-red-50"
+                          >
+                            إلغاء
+                          </ConfirmSubmitButton>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+
+      <fieldset className="mt-6 grid gap-3 rounded-2xl border border-brand-sand p-4 md:grid-cols-2 lg:grid-cols-4">
+        <legend className="px-2 text-xs font-semibold text-brand-dark/50">مكافأة أو خصم</legend>
+        <label className="flex flex-col gap-2 text-sm">
+          الموظف
+          <select name="change_employee" className={inputClass} defaultValue="">
+            <option value="" disabled>
+              اختر الموظف
+            </option>
+            {employees.map((employee) => (
+              <option key={employee.id} value={employee.id}>
+                {displayName(employee)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-2 text-sm">
+          النوع
+          <select name="change_type" className={inputClass} defaultValue="bonus">
+            <option value="bonus">مكافأة (تزيد حسابه)</option>
+            <option value="deduction">خصم (ينقص حسابه)</option>
+            <option value="due">أجر عيارات لم تُسجَّل</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-2 text-sm">
+          المبلغ (ليرة جديدة)
+          <input
+            name="change_amount"
+            type="number"
+            min="0"
+            step="any"
+            inputMode="decimal"
+            className={inputClass}
+          />
+        </label>
+        <label className="flex flex-col gap-2 text-sm">
+          التاريخ
+          <input
+            name="change_date"
+            type="date"
+            defaultValue={today}
+            max={today}
+            className={inputClass}
+          />
+        </label>
+        <label className="flex flex-col gap-2 text-sm md:col-span-2 lg:col-span-3">
+          السبب (اختياري، لا يظهر للزوار)
+          <input name="change_reason" type="text" className={inputClass} />
+        </label>
+        <div className="flex items-end">
+          <button
+            type="submit"
+            formAction={addWageChange}
+            className="w-full rounded-full bg-brand-dark px-5 py-2.5 text-sm font-semibold text-white"
+          >
+            إضافة إلى الحساب
+          </button>
+        </div>
+      </fieldset>
+    </section>
+  );
+}
+
 function PaymentsSection({
+  balances,
   employees,
   payments,
   activeEmployees,
@@ -286,6 +452,7 @@ function PaymentsSection({
   paidThisMonth,
   error,
 }: {
+  balances: Map<number, number>;
   employees: Employee[];
   payments: SalaryPayment[];
   activeEmployees: Employee[];
@@ -299,7 +466,11 @@ function PaymentsSection({
     0,
   );
   const paidTotalThisMonth = payments
-    .filter((payment) => payment.period === currentMonth)
+    .filter(
+      (payment) =>
+        payment.period === currentMonth &&
+        activeEmployees.some((employee) => employee.id === payment.employee_id),
+    )
     .reduce((total, payment) => total + payment.amount, 0);
   const paidPercent =
     expectedThisMonth > 0
@@ -380,7 +551,7 @@ function PaymentsSection({
 
       {error ? (
         <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          لم تُحفظ الدفعة: {error}
+          لم يُحفظ: {error}
         </div>
       ) : null}
 
@@ -401,15 +572,17 @@ function PaymentsSection({
               </option>
               {payableEmployees.map((employee) => (
                 <option key={employee.id} value={employee.id}>
-                  {displayName(employee)} — {formatMoney(monthlyWage(employee))}{" "}
-                  شهرياً
+                  {displayName(employee)} —{" "}
+                  {employee.wage_type === "batch"
+                    ? `له ${formatMoney(Math.max(0, balances.get(employee.id) ?? 0))}`
+                    : `${formatMoney(monthlyWage(employee))} شهرياً`}
                   {employee.status === "active" ? "" : " (متوقف)"}
                 </option>
               ))}
             </select>
           </label>
           <label className="flex flex-col gap-2 text-sm">
-            المبلغ (ليرة)
+            المبلغ (ليرة جديدة)
             <input
               name="payment_amount"
               type="number"
@@ -531,10 +704,12 @@ function EmployeeCard({
   employee,
   isNew,
   paidThisMonth,
+  owed,
 }: {
   employee: Employee;
   isNew: boolean;
   paidThisMonth: number;
+  owed: number;
 }) {
   const field = (name: string) => `employee_${name}_${employee.id}`;
   const isActive = employee.status === "active";
@@ -658,7 +833,7 @@ function EmployeeCard({
           الأجر
         </legend>
         <label className="flex flex-col gap-2 text-sm">
-          قيمة الأجر (ليرة)
+          قيمة الأجر (ليرة جديدة)
           <input
             name={field("wage")}
             type="number"
@@ -739,7 +914,7 @@ function EmployeeCard({
         />
       </label>
 
-      <dl className="grid grid-cols-2 gap-2 rounded-xl bg-white px-4 py-3 text-xs text-brand-dark/70 lg:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-2 rounded-xl bg-white px-4 py-3 text-xs text-brand-dark/70 lg:grid-cols-5">
         <div>
           <dt>الدوام اليومي</dt>
           <dd className="font-semibold text-brand-dark tabular-nums">
@@ -769,6 +944,10 @@ function EmployeeCard({
           <dd className="font-semibold text-brand-dark tabular-nums">
             {formatMoney(paidThisMonth)}
           </dd>
+        </div>
+        <div>
+          <dt>المستحق له الآن</dt>
+          <dd className="font-semibold text-brand-dark tabular-nums">{formatMoney(owed)}</dd>
         </div>
       </dl>
     </div>

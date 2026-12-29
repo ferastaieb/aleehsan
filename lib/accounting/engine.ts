@@ -363,6 +363,9 @@ export function reverseEntry(
         ...(target.qty === undefined ? {} : { qty: -target.qty }),
         ...(target.usd === undefined ? {} : { usd: -target.usd }),
         ...(target.rate === undefined ? {} : { rate: target.rate }),
+        ...(target.staff
+          ? { staff: target.staff.map(({ id, amount }) => ({ id, amount: -amount })) }
+          : {}),
         ...(target.party ? { party: target.party } : {}),
         ...(target.period ? { period: target.period } : {}),
       },

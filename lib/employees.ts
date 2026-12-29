@@ -11,6 +11,7 @@ export const WORK_DAYS: { value: WorkDay; label: string }[] = [
 ];
 
 export const WAGE_TYPES: { value: WageType; label: string }[] = [
+  { value: "batch", label: "على كل عيار" },
   { value: "monthly", label: "شهري" },
   { value: "weekly", label: "أسبوعي" },
   { value: "daily", label: "يومي" },
@@ -33,6 +34,8 @@ const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
 // Average weeks in a month, used to turn weekly figures into monthly ones.
 const WEEKS_PER_MONTH = 52 / 12;
+// Three or four batches a week.
+const BATCHES_PER_MONTH = 3.5 * WEEKS_PER_MONTH;
 
 export function isWorkDay(value: unknown): value is WorkDay {
   return WORK_DAYS.some((day) => day.value === value);
@@ -134,6 +137,8 @@ export function weeklyHours(employee: Employee): number {
 /** Estimated monthly pay, whatever the wage period is. */
 export function monthlyWage(employee: Employee): number {
   switch (employee.wage_type) {
+    case "batch":
+      return employee.wage * BATCHES_PER_MONTH;
     case "monthly":
       return employee.wage;
     case "weekly":
