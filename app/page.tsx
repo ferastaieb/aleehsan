@@ -22,8 +22,20 @@ const JOURNEY = [
 
 const PRINCIPLES = [
   "كل الربح للأرامل والأيتام",
-  "المسؤولة عن الخلطة والعمل والتنظيم تأخذ أجراً مثل الأرامل العاملات، ولا مصاريف إدارية غيره",
   "كل ليرة مسجّلة ومنشورة",
+];
+
+const SPENDING = [
+  {
+    title: "على ماذا نصرف؟",
+    allowed: true,
+    items: ["مواد الأقراص وتغليفها", "الأفران والأدوات", "أجر كل من يعمل، من الخلطة إلى التنظيم"],
+  },
+  {
+    title: "على ماذا لا نصرف؟",
+    allowed: false,
+    items: ["راتب لشخص لا يعمل", "رسوم إدارية", "نسبة تُقتطع من الأرباح"],
+  },
 ];
 
 export default async function Home() {
@@ -163,6 +175,45 @@ export default async function Home() {
                 <li key={principle} className="py-4">{principle}</li>
               ))}
             </ul>
+          </div>
+        </section>
+
+        <section className="bg-brand-ivory">
+          <div className="mx-auto max-w-6xl px-5 py-16 md:px-6">
+            <h2 className="text-4xl font-bold">أولويتنا تشغيل الأرامل والأيتام</h2>
+            <p className="mt-3 max-w-2xl text-lg text-brand-ink/80">
+              لذلك نصرف فقط على ما يحتاجه العمل ليستمر، وكل الربح يعود لتشغيلهم.
+            </p>
+            <div className="mt-8 grid gap-4 md:grid-cols-2">
+              {SPENDING.map((group) => (
+                <div key={group.title} className="rounded-2xl bg-white p-6">
+                  <h3 className="text-xl font-bold">{group.title}</h3>
+                  <ul className="mt-4 grid gap-3 text-lg">
+                    {group.items.map((item) => (
+                      <li key={item} className="flex items-start gap-3">
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full ${
+                            group.allowed ? "bg-brand-lime text-brand-ink" : "bg-brand-sand text-brand-ink"
+                          }`}
+                        >
+                          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                            <path d={group.allowed ? "M5 13l4 4L19 7" : "M6 6l12 12M18 6L6 18"} />
+                          </svg>
+                        </span>
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+            <Link
+              href="/expenses"
+              className="mt-7 inline-flex min-h-12 items-center rounded-full bg-brand-dark px-6 font-bold text-white"
+            >
+              شاهد كل المصاريف
+            </Link>
           </div>
         </section>
 
