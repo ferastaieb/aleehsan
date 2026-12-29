@@ -21,6 +21,9 @@ export default function SiteFooter({ year }: { year: number }) {
             نسعى لتمكين الأسر المحتاجة عبر مشاريع تنموية مستدامة، بشفافية تامة
             وشراكة مجتمعية فاعلة.
           </p>
+          <p className="mt-3 max-w-md text-[15px] font-medium text-brand-lime">
+            كل الأسعار والحسابات في الموقع بالليرة السورية الجديدة (بعد حذف صفرين).
+          </p>
         </div>
         <div className="flex flex-col text-[15px]">
           <Link href="/accounts" className={linkClass}>حسابات المبادرة</Link>

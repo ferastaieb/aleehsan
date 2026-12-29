@@ -1,13 +1,16 @@
 import type { EntryLine } from "@/lib/accounting/types";
-import { formatNumber } from "@/lib/format";
+import { formatDollars, formatNumber } from "@/lib/format";
 
 type EntryLinesProps = {
   lines: EntryLine[];
   names: Map<string, string>;
+  /** Set when dollars moved. */
+  usd?: number;
+  rate?: number;
 };
 
 /** An entry's two sides, in the way accountants read them. */
-export default function EntryLines({ lines, names }: EntryLinesProps) {
+export default function EntryLines({ lines, names, usd, rate }: EntryLinesProps) {
   if (lines.length === 0) {
     return (
       <p className="text-sm text-brand-ink/70">
@@ -16,6 +19,7 @@ export default function EntryLines({ lines, names }: EntryLinesProps) {
     );
   }
   return (
+    <>
     <table className="w-full text-[15px]">
       <thead className="text-sm text-brand-ink/65">
         <tr>
@@ -40,5 +44,12 @@ export default function EntryLines({ lines, names }: EntryLinesProps) {
         ))}
       </tbody>
     </table>
+    {usd ? (
+      <p className="mt-2 text-[15px] text-brand-ink/75">
+        {usd > 0 ? "دخل" : "خرج"} {formatDollars(Math.abs(usd))}
+        {rate ? `، سعر الدولار ${formatNumber(rate)} ليرة` : ""}
+      </p>
+    ) : null}
+    </>
   );
 }

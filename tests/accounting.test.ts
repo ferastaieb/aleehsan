@@ -29,8 +29,8 @@ import { parseNumber } from "../lib/format";
 
 const TODAY = "2026-12-29";
 const PRODUCTS = [
-  { id: 1, name: "قرص المحبة", price: 90 },
-  { id: 3, name: "بسكويت", price: 75 },
+  { id: 1, name: "قرص المحبة", price: 90, pack_size: 7, pack_price: 600 },
+  { id: 3, name: "بسكويت", price: 75, pack_size: 0, pack_price: 0 },
 ];
 
 function run(ledger: Ledger, id: OperationId, values: Values): Ledger {
@@ -119,6 +119,11 @@ test("every guided operation builds a balanced entry", () => {
   assert.equal(balance(ledger, "1100"), 9000);
   step("count_cash", { actual: "0", reason: "expense" });
   assert.equal(balance(ledger, "1100"), 0);
+  step("count_cash", { actual: "50000", reason: "before" });
+  step("count_usd", { usd: "657", rate: "120", reason: "before" });
+  step("buy_usd", { usd: "100", rate: "125" });
+  step("sell_usd", { usd: "300", rate: "130" });
+  step("count_cash", { actual: "0", reason: "before" });
   step("depreciation", { amount: "500" });
   step("approve_opening", {});
   assert.equal(balance(ledger, "3900"), 0);
@@ -241,6 +246,58 @@ test("a cash sale counts once in the money summary", () => {
   ledger = run(ledger, "sell", { product: "1", qty: "10", price: "12", pay: "cash" });
   const sales = cashFlow(ledger, publicEntries(ledger)).in.find((item) => item.label === "بيع المنتجات");
   assert.equal(sales?.amount, 120);
+});
+
+test("dollars: bought, given, exchanged back and counted", () => {
+  let ledger = run(emptyLedger(), "donation_cash", { amount: "20000" });
+  ledger = run(ledger, "buy_usd", { usd: "100", rate: "120" });
+  assert.equal(balance(ledger, "1100"), 8000);
+  assert.equal(balance(ledger, "1110"), 12000);
+  ledger = run(ledger, "donation_cash", { currency: "usd", usd: "100", rate: "130" });
+  assert.equal(computeState(ledger).usd, 200);
+  // Average cost is 125, so selling 80 at 131 earns 6 each.
+  ledger = run(ledger, "sell_usd", { usd: "80", rate: "131" });
+  assert.equal(balance(ledger, "4300"), -480);
+  assert.equal(balance(ledger, "1110"), 15000);
+  assert.equal(computeState(ledger).usd, 120);
+
+  const entries = publicEntries(ledger);
+  assert.equal(entries[1].cash, 0, "changing pounds to dollars is neither income nor expense");
+  const flow = cashFlow(ledger, entries);
+  assert.equal(
+    flow.totalIn - flow.totalOut,
+    balance(ledger, "1100") + balance(ledger, "1110"),
+    "the summary adds up to both boxes",
+  );
+
+  const loss = run(ledger, "sell_usd", { usd: "120", rate: "100" });
+  assert.equal(balance(loss, "1110"), 0);
+  assert.equal(balance(loss, "4300"), -480 + 3000);
+  const lossFlow = cashFlow(loss, publicEntries(loss));
+  assert.equal(lossFlow.totalIn - lossFlow.totalOut, balance(loss, "1100"));
+  const undone = reverseEntry(loss, loss.entries.at(-1)!.id, TODAY).ledger;
+  assert.equal(computeState(undone).usd, 120);
+  assert.equal(balance(undone, "1110"), 15000);
+
+  assert.throws(() => run(ledger, "sell_usd", { usd: "121", rate: "130" }), /فقط/);
+  assert.throws(() => run(ledger, "buy_usd", { usd: "1", rate: "12000" }), /القديمة/);
+  assert.throws(() => run(ledger, "buy_usd", { usd: "9999", rate: "120" }), /الصندوق لا يكفي/);
+  assert.throws(() => reverseEntry(loss, 2, TODAY), /لا تكفي/, "dollars already spent");
+  const manual = (usd?: number) =>
+    addEntry(ledger, { draft: { date: TODAY, memo: "x", kind: "manual", usd, lines: [
+      { account: "1110", debit: 130, credit: 0 },
+      { account: "1100", debit: 0, credit: 130 },
+    ] } });
+  assert.throws(() => manual(), /عدد الدولارات/);
+  assert.throws(() => manual(-1), /عدد الدولارات/);
+  assert.equal(computeState(manual(1).ledger).usd, 121);
+});
+
+test("selling by the bag takes its pieces from stock", () => {
+  const ledger = run(sheetExample(), "sell", { product: "1", unit: "pack", qty: "3", price: "600", pay: "cash" });
+  assert.equal(balance(ledger, "4100"), -1800);
+  assert.equal(computeState(ledger).stock["1"].qty, 79);
+  assert.match(ledger.entries.at(-1)!.memo, /٣ أكياس/);
 });
 
 test("numbers are read however they are typed", () => {

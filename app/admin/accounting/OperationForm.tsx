@@ -163,7 +163,7 @@ export default function OperationForm({
   const next = () => {
     const missing = operation.steps[step].fields.find(
       (field) =>
-        !field.optional && (field.when?.(values) ?? true) && !values[field.name].trim(),
+        !field.optional && (field.when?.(values, context) ?? true) && !values[field.name].trim(),
     );
     const message = missing ? `أكمل «${missing.label}».` : problem;
     setError(message);
@@ -229,13 +229,13 @@ export default function OperationForm({
           </div>
           <div className="rounded-xl bg-white p-5">
             <h3 className="mb-2 font-bold">القيد المحاسبي: {built.draft.memo}</h3>
-            <EntryLines lines={built.draft.lines} names={new Map(accountNames)} />
+            <EntryLines lines={built.draft.lines} names={new Map(accountNames)} usd={built.draft.usd} rate={built.draft.rate} />
           </div>
         </div>
       ) : !isReview ? (
         <div className="grid max-w-2xl gap-6">
           {operation.steps[step].fields
-            .filter((field) => field.when?.(values) ?? true)
+            .filter((field) => field.when?.(values, context) ?? true)
             .map((field) => (
               <FieldInput
                 key={field.name}

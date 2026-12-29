@@ -14,6 +14,15 @@ export function formatPieces(value: number): string {
   return `${formatWhole(value)} ${count >= 3 && count <= 10 ? "قطع" : "قطعة"}`;
 }
 
+export const formatDollars = (value: number) => `${numberFormat.format(value)} دولار`;
+
+/** "٣ أكياس" but "١٢ كيساً". */
+export function formatPacks(value: number): string {
+  const count = Math.abs(value) % 100;
+  const word = count >= 3 && count <= 10 ? "أكياس" : count >= 11 ? "كيساً" : "كيس";
+  return `${formatWhole(value)} ${word}`;
+}
+
 export const formatPercent = (value: number) => `${wholeFormat.format(value)}٪`;
 
 /** Reads what people type: Arabic or Latin digits, with or without separators. */

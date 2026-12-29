@@ -39,6 +39,9 @@ export type Product = {
   description: string;
   image_url: string;
   price: number;
+  /** Pieces in a bag; 0 when sold by the piece only. */
+  pack_size: number;
+  pack_price: number;
   sold: number;
   position: number;
 };

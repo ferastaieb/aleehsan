@@ -6,6 +6,7 @@ import {
   RAW,
   WIP,
   CASH,
+  CASH_USD,
   fullChart,
   naturalSign,
 } from "./chart";
@@ -36,7 +37,7 @@ export function emptyLedger(): Ledger {
     accounts: [],
     batches: [],
     templates: [],
-    settings: { depreciation_rate: 5, batches_per_year: 0 },
+    settings: { depreciation_rate: 5, batches_per_year: 182 },
   };
 }
 
@@ -75,6 +76,7 @@ export function computeState(ledger: Ledger): LedgerState {
     ]),
   );
   let closedThrough: number | null = null;
+  let usd = 0;
 
   for (const entry of ledger.entries) {
     const kind = originalKind(entry, byId);
@@ -82,6 +84,8 @@ export function computeState(ledger: Ledger): LedgerState {
     if (entry.kind === "close_year" && entry.reversed_by === undefined) {
       closedThrough = Math.max(closedThrough ?? 0, Number(entry.date.slice(0, 4)));
     }
+
+    usd += entry.usd ?? 0;
 
     const batch =
       entry.batch === undefined ? undefined : batches.get(entry.batch);
@@ -133,7 +137,7 @@ export function computeState(ledger: Ledger): LedgerState {
     if (batch.status === "open" && batch.cost === 0) batch.status = "cancelled";
   }
 
-  return { balances, activity, stock, batches: [...batches.values()], closedThrough };
+  return { balances, activity, stock, usd: round2(usd), batches: [...batches.values()], closedThrough };
 }
 
 /** Balance in the account's own direction: positive means "has some". */
@@ -151,6 +155,19 @@ function checkDraft(chart: Map<string, Account>, draft: EntryDraft) {
   }
   if (!draft.memo.trim()) {
     throw new LedgerError("اكتب بياناً يوضح العملية.");
+  }
+  const dollarCost = round2(
+    draft.lines.reduce(
+      (sum, line) => (line.account === CASH_USD ? sum + line.debit - line.credit : sum),
+      0,
+    ),
+  );
+  const usd = draft.usd ?? 0;
+  if (!Number.isFinite(usd) || (dollarCost !== 0 && Math.sign(usd) !== Math.sign(dollarCost))) {
+    throw new LedgerError("اكتب عدد الدولارات التي دخلت صندوق الدولار أو خرجت منه.");
+  }
+  if (usd !== 0 && dollarCost === 0) {
+    throw new LedgerError("عدد الدولارات يحتاج سطراً على حساب «صندوق الدولار».");
   }
   if (draft.lines.length === 0) return;
   if (draft.lines.length < 2) {
@@ -189,6 +206,10 @@ const NEVER_NEGATIVE: [string, string][] = [
   [FINISHED, "المنتجات الجاهزة في المخزون لا تكفي."],
 ];
 
+/** No dollars left, yet the account still shows a value it did not before. */
+const worsened = (before: LedgerState, after: LedgerState) =>
+  Math.abs(after.balances[CASH_USD] ?? 0) > 0.005 && before.usd !== 0;
+
 function checkState(before: LedgerState, after: LedgerState, kind: EntryKind) {
   // Only refuse what this entry makes worse, so an old problem never locks
   // the books against the entry that would fix it.
@@ -202,7 +223,15 @@ function checkState(before: LedgerState, after: LedgerState, kind: EntryKind) {
   // Accountants may record cash out of order; the guided steps may not.
   if (kind !== "manual" && kind !== "reversal" && worse(CASH)) {
     throw new LedgerError(
-      "الصندوق لا يكفي لهذا المبلغ. إن كان في الصندوق نقود أكثر من المسجّل، ابدأ بخطوة «مطابقة الصندوق».",
+      "الصندوق لا يكفي لهذا المبلغ. إن كان في الصندوق نقود أكثر من المسجّل، ابدأ بخطوة «مطابقة صندوق الليرة».",
+    );
+  }
+  if (after.usd < 0 && after.usd < before.usd) {
+    throw new LedgerError("الدولارات في الصندوق لا تكفي.");
+  }
+  if (worse(CASH_USD) || (after.usd === 0 && worsened(before, after) && kind !== "reversal")) {
+    throw new LedgerError(
+      "قيمة صندوق الدولار بالليرة لا توافق عدد الدولارات. استعمل خطوة «تصريف» ليحسبها النظام.",
     );
   }
   const wear = -(after.balances[DEPRECIATION_TOTAL] ?? 0);
@@ -284,6 +313,7 @@ export function addEntry(
     })),
     ...(batchId === undefined ? {} : { batch: batchId }),
     ...extra,
+    ...(draft.usd === undefined ? {} : { usd: round2(draft.usd) }),
     id,
     created_at: new Date().toISOString(),
   };
@@ -331,6 +361,8 @@ export function reverseEntry(
         ...(target.batch === undefined ? {} : { batch: target.batch }),
         ...(target.product === undefined ? {} : { product: target.product }),
         ...(target.qty === undefined ? {} : { qty: -target.qty }),
+        ...(target.usd === undefined ? {} : { usd: -target.usd }),
+        ...(target.rate === undefined ? {} : { rate: target.rate }),
         ...(target.party ? { party: target.party } : {}),
         ...(target.period ? { period: target.period } : {}),
       },

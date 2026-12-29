@@ -1,6 +1,7 @@
-import { formatMoney, formatNumber, formatPieces, formatWhole, parseNumber } from "../format";
+import { formatDollars, formatMoney, formatNumber, formatPacks, formatPieces, formatWhole, parseNumber } from "../format";
 import {
   CASH,
+  CASH_USD,
   CHARITY,
   COST_OF_SALES,
   DEPRECIATION,
@@ -8,6 +9,7 @@ import {
   DONATIONS_CASH,
   DONATIONS_IN_KIND,
   EQUIPMENT,
+  EXCHANGE,
   FINISHED,
   OTHER_EXPENSES,
   PACKAGING,
@@ -47,6 +49,9 @@ export type OperationId =
   | "give_products"
   | "pay_expense"
   | "count_cash"
+  | "buy_usd"
+  | "sell_usd"
+  | "count_usd"
   | "opening_stock"
   | "approve_opening"
   | "depreciation"
@@ -56,7 +61,17 @@ export type OperationContext = {
   today: string;
   balances: Record<string, number>;
   stock: Record<string, StockState>;
-  products: { id: number; name: string; price: number }[];
+  products: {
+    id: number;
+    name: string;
+    price: number;
+    pack_size: number;
+    pack_price: number;
+  }[];
+  /** Dollars held. */
+  usd: number;
+  /** The exchange rate used last, as a suggestion. */
+  lastRate: number | null;
   openBatches: { id: number; name: string; product_id: number; cost: number }[];
   nextBatch: number;
   depreciationRate: number;
@@ -74,7 +89,7 @@ export type Field = {
   optional?: boolean;
   initial?: (context: OperationContext, values: Values) => string;
   /** Hide the field when the answers make it irrelevant. */
-  when?: (values: Values) => boolean;
+  when?: (values: Values, context: OperationContext) => boolean;
 };
 
 export type Values = Record<string, string>;
@@ -83,7 +98,7 @@ export type Operation = {
   id: OperationId;
   title: string;
   summary: string;
-  group: "production" | "sales" | "purchases" | "giving" | "review";
+  group: "production" | "sales" | "purchases" | "giving" | "exchange" | "review";
   steps: { title: string; fields: Field[] }[];
   build: (context: OperationContext, values: Values) => Built;
 };
@@ -95,6 +110,7 @@ export const OPERATION_GROUPS: { id: Operation["group"]; title: string }[] = [
   { id: "sales", title: "البيع والقبض" },
   { id: "purchases", title: "الشراء والدفع" },
   { id: "giving", title: "التبرعات والعمل الخيري" },
+  { id: "exchange", title: "الدولار والتصريف" },
   { id: "review", title: "المطابقة والجرد" },
 ];
 
@@ -225,6 +241,48 @@ const available = (code: string) => (context: OperationContext) =>
 const cashHint = (context: OperationContext) =>
   `في الصندوق الآن: ${formatMoney(context.balances[CASH] ?? 0)}`;
 const onCredit = (values: Values) => values.pay === "credit";
+
+const productOf = (context: OperationContext, values: Values) =>
+  context.products.find((item) => String(item.id) === values.product);
+
+const usdHint = (context: OperationContext) =>
+  `في صندوق الدولار الآن: ${formatDollars(context.usd)}`;
+
+// Two zeros were dropped from the pound. A rate this high is an old-pound one
+// and would inflate the books a hundredfold.
+const OLD_POUND_RATE = 2000;
+
+const rateField = (when?: Field["when"]): Field =>
+  money("rate", "سعر الدولار الواحد بالليرة الجديدة", {
+    initial: (context) => (context.lastRate ? String(context.lastRate) : ""),
+    hint: (_context, values) => {
+      const total = parseNumber(values.usd) * parseNumber(values.rate);
+      return total > 0
+        ? `المجموع: ${formatMoney(round2(total))}.`
+        : "السعر القديم بعد حذف صفرين. مثال: ١٢٬٠٠٠ قديمة تُكتب ١٢٠.";
+    },
+    ...(when ? { when } : {}),
+  });
+
+function dollars(values: Values) {
+  const usd = amount(values, "usd", "عدد الدولارات");
+  const rate = amount(values, "rate", "سعر الدولار");
+  if (rate >= OLD_POUND_RATE) {
+    throw new LedgerError(
+      `يبدو أن السعر ${formatNumber(rate)} بالليرة القديمة. احذف منه صفرين.`,
+    );
+  }
+  return { usd, rate, value: round2(usd * rate) };
+}
+
+/** What `usd` dollars cost when they came in; the last ones take the rest. */
+function dollarCost(context: OperationContext, usd: number) {
+  if (usd > context.usd) {
+    throw new LedgerError(`الموجود في صندوق الدولار ${formatDollars(context.usd)} فقط.`);
+  }
+  const cost = context.balances[CASH_USD] ?? 0;
+  return usd === context.usd ? cost : round2((cost / context.usd) * usd);
+}
 
 /** One batch's share of a year's equipment wear; 0 until the settings are set. */
 export function wearPerBatch(context: OperationContext) {
@@ -498,19 +556,35 @@ export const OPERATIONS: Operation[] = [
         title: "ماذا بعت؟",
         fields: [
           { name: "product", label: "المنتج", type: "product" },
+          choice(
+            "unit",
+            "كيف بيعت؟",
+            [
+              ["piece", "بالقطعة"],
+              ["pack", "بالكيس"],
+            ],
+            (values, context) => (productOf(context, values)?.pack_size ?? 0) > 0,
+          ),
           {
             name: "qty",
-            label: "عدد القطع",
+            label: "العدد",
             type: "count",
-            hint: (context, values) =>
-              values.product
-                ? `الموجود: ${formatPieces(stockOf(context, values.product).qty)}`
-                : null,
+            hint: (context, values) => {
+              const item = productOf(context, values);
+              if (!item) return null;
+              const pack =
+                values.unit === "pack" && item.pack_size > 0
+                  ? `اكتب عدد الأكياس، في الكيس ${formatPieces(item.pack_size)}. `
+                  : "";
+              return `${pack}الموجود: ${formatPieces(stockOf(context, item.id).qty)}`;
+            },
           },
-          money("price", "سعر القطعة", {
+          money("price", "السعر للقطعة أو للكيس", {
             initial: (context, values) => {
-              const item = context.products.find((p) => String(p.id) === values.product);
-              return item && item.price > 0 ? String(item.price) : "";
+              const item = productOf(context, values);
+              const price =
+                values.unit === "pack" && item?.pack_size ? item.pack_price : item?.price;
+              return price ? String(price) : "";
             },
           }),
         ],
@@ -530,19 +604,21 @@ export const OPERATIONS: Operation[] = [
     ],
     build: (context, values) => {
       const item = product(context, values);
-      const qty = count(values, "qty", "عدد القطع");
-      const price = amount(values, "price", "سعر القطعة");
+      const sold = count(values, "qty", "العدد");
+      const byPack = values.unit === "pack" && item.pack_size > 0;
+      const qty = byPack ? sold * item.pack_size : sold;
+      const price = amount(values, "price", "السعر");
       if (onCredit(values) && !text(values, "party")) {
         throw new LedgerError("اكتب اسم الزبون لتعرف لاحقاً من عليه المبلغ.");
       }
       const cost = takeFromStock(context, item.id, item.name, qty);
-      const total = round2(qty * price);
+      const total = round2(sold * price);
       const profit = round2(total - cost);
       return {
         draft: {
           ...common(values),
           kind: "sell",
-          memo: `بيع ${formatPieces(qty)} – ${item.name}`,
+          memo: `بيع ${byPack ? `${formatPacks(sold)} (${formatPieces(qty)})` : formatPieces(qty)} – ${item.name}`,
           lines: lines(
             dr(onCredit(values) ? RECEIVABLES : CASH, total),
             cr(SALES, total),
@@ -742,7 +818,13 @@ export const OPERATIONS: Operation[] = [
       {
         title: "كم وصل؟",
         fields: [
-          money("amount", "مبلغ التبرع"),
+          choice("currency", "العملة", [
+            ["syp", "ليرة سورية جديدة"],
+            ["usd", "دولار"],
+          ]),
+          money("amount", "مبلغ التبرع", { when: (values) => values.currency !== "usd" }),
+          money("usd", "عدد الدولارات", { when: (values) => values.currency === "usd" }),
+          rateField((values) => values.currency === "usd"),
           partyField("اسم المتبرع"),
           detailField("وصف", "مثال: تبرع لشراء خلاط."),
           dateField,
@@ -751,6 +833,22 @@ export const OPERATIONS: Operation[] = [
       },
     ],
     build: (_context, values) => {
+      if (values.currency === "usd") {
+        const { usd, rate, value } = dollars(values);
+        return {
+          draft: {
+            ...common(values),
+            kind: "donation_cash",
+            memo: withDetail(`تبرع نقدي ${formatDollars(usd)}`, text(values, "detail")),
+            lines: lines(dr(CASH_USD, value), cr(DONATIONS_CASH, value)),
+            usd,
+            rate,
+          },
+          plain: [
+            `يدخل صندوق الدولار ${formatDollars(usd)}، وقيمتها ${formatMoney(value)}، وتُسجَّل تبرعاً.`,
+          ],
+        };
+      }
       const value = amount(values, "amount", "المبلغ");
       return simple(
         "donation_cash",
@@ -872,8 +970,138 @@ export const OPERATIONS: Operation[] = [
     },
   },
   {
+    id: "buy_usd",
+    title: "تصريف من سوري إلى دولار",
+    summary: "دفعت ليرات وأخذت دولارات.",
+    group: "exchange",
+    steps: [
+      {
+        title: "كم دولاراً أخذت وبأي سعر؟",
+        fields: [
+          money("usd", "عدد الدولارات التي أخذتها", { hint: cashHint }),
+          rateField(),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (_context, values) => {
+      const { usd, rate, value } = dollars(values);
+      return {
+        draft: {
+          ...common(values),
+          kind: "buy_usd",
+          memo: `تصريف: شراء ${formatDollars(usd)}`,
+          lines: lines(dr(CASH_USD, value), cr(CASH, value)),
+          usd,
+          rate,
+        },
+        plain: [
+          `يخرج ${formatMoney(value)} من صندوق الليرة.`,
+          `يدخل ${formatDollars(usd)} إلى صندوق الدولار.`,
+        ],
+      };
+    },
+  },
+  {
+    id: "sell_usd",
+    title: "تصريف من دولار إلى سوري",
+    summary: "دفعت دولارات وأخذت ليرات.",
+    group: "exchange",
+    steps: [
+      {
+        title: "كم دولاراً صرّفت وبأي سعر؟",
+        fields: [
+          money("usd", "عدد الدولارات التي صرّفتها", { hint: usdHint }),
+          rateField(),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const { usd, rate, value } = dollars(values);
+      const cost = dollarCost(context, usd);
+      const gain = round2(value - cost);
+      return {
+        draft: {
+          ...common(values),
+          kind: "sell_usd",
+          memo: `تصريف: بيع ${formatDollars(usd)}`,
+          lines: lines(
+            dr(CASH, value),
+            cr(CASH_USD, cost),
+            gain > 0 ? cr(EXCHANGE, gain) : dr(EXCHANGE, -gain),
+          ),
+          usd: -usd,
+          rate,
+        },
+        plain: [
+          `يخرج ${formatDollars(usd)} من صندوق الدولار.`,
+          `يدخل ${formatMoney(value)} إلى صندوق الليرة.`,
+          ...(gain === 0
+            ? []
+            : [
+                `كانت مسجّلة بقيمة ${formatMoney(cost)}، ففرق السعر ${gain > 0 ? "ربح" : "خسارة"} ${formatMoney(Math.abs(gain))}.`,
+              ]),
+        ],
+      };
+    },
+  },
+  {
+    id: "count_usd",
+    title: "مطابقة صندوق الدولار",
+    summary: "عُدّ الدولارات وصحّح العدد المسجّل إن اختلف.",
+    group: "exchange",
+    steps: [
+      {
+        title: "كم دولاراً موجود فعلاً؟",
+        fields: [
+          money("usd", "عدد الدولارات بعد العدّ", { hint: usdHint }),
+          rateField(),
+          choice("reason", "سبب الفرق على الأغلب", [
+            ["before", "أمور قديمة قبل هذا النظام"],
+            ["sales", "مبيعات لم تُسجَّل"],
+            ["expense", "مصاريف لم تُسجَّل"],
+          ]),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      if (!text(values, "usd")) throw new LedgerError("أدخل عدد الدولارات، ولو كان صفراً.");
+      const actual = amount(values, "usd", "عدد الدولارات", true);
+      const diff = round2(actual - context.usd);
+      if (diff === 0) throw new LedgerError("صندوق الدولار مطابق، لا يوجد فرق لتسجيله.");
+      const size = Math.abs(diff);
+      const { rate, value } = dollars({ ...values, usd: String(size) });
+      // Missing dollars leave at what they cost, found ones enter at the rate.
+      const worth = diff > 0 ? value : dollarCost(context, size);
+      const account =
+        { sales: SALES, expense: OTHER_EXPENSES }[values.reason] ?? UNVERIFIED;
+      return {
+        draft: {
+          ...common(values),
+          kind: "count_usd",
+          memo: "مطابقة صندوق الدولار مع العدّ الفعلي",
+          lines:
+            diff > 0
+              ? lines(dr(CASH_USD, worth), cr(account, worth))
+              : lines(dr(account, worth), cr(CASH_USD, worth)),
+          usd: diff,
+          rate,
+        },
+        plain: [
+          `${diff > 0 ? "يزيد" : "ينقص"} صندوق الدولار ${formatDollars(size)} ليصبح ${formatDollars(actual)}.`,
+          `قيمة الفرق ${formatMoney(worth)}.`,
+        ],
+      };
+    },
+  },
+  {
     id: "count_cash",
-    title: "مطابقة الصندوق",
+    title: "مطابقة صندوق الليرة",
     summary: "عُدّ النقود وصحّح الرقم المسجّل إن اختلف.",
     group: "review",
     steps: [

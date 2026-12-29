@@ -213,6 +213,14 @@ async function loadWithFormEdits(formData: FormData): Promise<Store> {
         product.image_url || "/place.png",
       ),
       price: toNumber(formData.get(`product_price_${product.id}`), product.price),
+      pack_size: Math.max(
+        0,
+        Math.round(toNumber(formData.get(`product_pack_size_${product.id}`), product.pack_size)),
+      ),
+      pack_price: toNumber(
+        formData.get(`product_pack_price_${product.id}`),
+        product.pack_price,
+      ),
       sold: toNumber(formData.get(`product_sold_${product.id}`), product.sold),
     };
   });
@@ -258,6 +266,8 @@ export async function addProduct(formData: FormData) {
     description: "تفاصيل المنتج ستضاف قريباً.",
     image_url: "/place.png",
     price: 0,
+    pack_size: 0,
+    pack_price: 0,
     sold: 0,
     position,
   });

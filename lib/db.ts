@@ -133,6 +133,8 @@ const defaultProducts: Product[] = [
     description: "قرص شهي يُصنع بأيدي الأرامل والأيتام، وريعه بالكامل لتشغيلهم.",
     image_url: "/place.png",
     price: 12,
+    pack_size: 0,
+    pack_price: 0,
     sold: 5200,
     position: 1,
   },
@@ -428,6 +430,9 @@ function normalizeStore(store: Store | null) {
         fallback?.image_url ?? "/place.png",
       ),
       price: safeNumber(product?.price, fallback?.price ?? 0),
+      // Products saved before bags existed have neither field.
+      pack_size: safeNumber(product?.pack_size ?? 0, 0),
+      pack_price: safeNumber(product?.pack_price ?? 0, 0),
       sold: safeNumber(product?.sold, fallback?.sold ?? 0),
       position: safeNumber(product?.position, index + 1),
     };

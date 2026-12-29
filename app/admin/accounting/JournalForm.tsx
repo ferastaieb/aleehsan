@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 
+import { CASH_USD } from "@/lib/accounting/chart";
 import { round2 } from "@/lib/accounting/engine";
 import type { JournalTemplate } from "@/lib/accounting/types";
 import { formatNumber, parseNumber } from "@/lib/format";
@@ -29,7 +30,7 @@ export default function JournalForm({ today, accounts, templates }: JournalFormP
   const nextId = useRef(3);
   const key = useRef(newKey());
   const [rows, setRows] = useState<Row[]>([blank(1), blank(2)]);
-  const [head, setHead] = useState({ date: today, memo: "", party: "", note: "" });
+  const [head, setHead] = useState({ date: today, memo: "", party: "", note: "", usd: "" });
   const [templateId, setTemplateId] = useState("");
   const [result, setResult] = useState<ActionResult | null>(null);
   const [saving, startSaving] = useTransition();
@@ -76,7 +77,7 @@ export default function JournalForm({ today, accounts, templates }: JournalFormP
       () => {
         key.current = newKey();
         setRows([blank(nextId.current++), blank(nextId.current++)]);
-        setHead({ date: today, memo: "", party: "", note: "" });
+        setHead({ date: today, memo: "", party: "", note: "", usd: "" });
         setTemplateId("");
       },
     );
@@ -225,6 +226,14 @@ export default function JournalForm({ today, accounts, templates }: JournalFormP
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
+        {rows.some((row) => row.account === CASH_USD) ? (
+          <div className="md:col-span-2">
+            <label htmlFor="je-usd" className="mb-2 block font-medium">
+              عدد الدولارات الداخلة إلى صندوق الدولار أو الخارجة منه
+            </label>
+            <input id="je-usd" inputMode="decimal" required autoComplete="off" value={head.usd} onChange={(e) => setHead({ ...head, usd: e.target.value })} className={inputClass} />
+          </div>
+        ) : null}
         <div>
           <label htmlFor="je-party" className="mb-2 block font-medium">اسم الطرف (اختياري وخاص)</label>
           <input id="je-party" value={head.party} onChange={(e) => setHead({ ...head, party: e.target.value })} className={inputClass} />

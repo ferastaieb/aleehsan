@@ -34,7 +34,7 @@ export function DownloadButton({ className = "" }: { className?: string }) {
 
 export default function AccountsHeader({ current, title, intro }: AccountsHeaderProps) {
   return (
-    <PageHeader title={title} intro={intro}>
+    <PageHeader title={title} intro={`${intro} كل المبالغ بالليرة السورية الجديدة.`}>
       <div className="mt-7 flex flex-wrap items-center gap-4">
         <nav aria-label="أقسام الحسابات" className="flex flex-wrap gap-2">
           {TABS.map((tab) => (

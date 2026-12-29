@@ -1,7 +1,7 @@
 import "server-only";
 
 import { buildWorkbook, excelDate, type Cell, type Sheet } from "../xlsx";
-import { TYPE_LABELS, fullChart, naturalSign } from "./chart";
+import { CASH, CASH_USD, TYPE_LABELS, fullChart, naturalSign } from "./chart";
 import { buildTree, computeState, openSurplus, type TreeNode } from "./engine";
 import { KIND_LABELS } from "./operations";
 import { cashFlow, publicEntries } from "./public";
@@ -16,6 +16,8 @@ type Row = {
   memo: string;
   label: string;
   lines: EntryLine[];
+  usd?: number;
+  rate?: number;
   extra: string[];
 };
 
@@ -37,7 +39,7 @@ export function ledgerWorkbook(ledger: Ledger, today: string, admin = false): Bu
   const tree = buildTree(chart, state);
   const shared = publicEntries(ledger);
   const flow = cashFlow(ledger, shared);
-  const asOf = `حتى تاريخ ${today} – المبالغ بالليرة السورية`;
+  const asOf = `حتى تاريخ ${today} – المبالغ بالليرة السورية الجديدة`;
 
   const rows: Row[] = admin
     ? ledger.entries.map((entry) => ({
@@ -46,6 +48,8 @@ export function ledgerWorkbook(ledger: Ledger, today: string, admin = false): Bu
         memo: entry.memo,
         label: KIND_LABELS[entry.kind],
         lines: entry.lines,
+        usd: entry.usd,
+        rate: entry.rate,
         extra: [entry.party ?? "", entry.note ?? ""],
       }))
     : shared.map((entry) => ({ ...entry, extra: [] }));
@@ -59,11 +63,13 @@ export function ledgerWorkbook(ledger: Ledger, today: string, admin = false): Bu
     "دائن",
     "البيان",
     "نوع العملية",
+    "عدد الدولارات",
+    "سعر الدولار",
     ...(admin ? ["الاسم", "ملاحظة"] : []),
   ];
   const journal: Sheet = {
     name: JOURNAL,
-    widths: [13, 12, 12, 30, 14, 14, 48, 20, ...(admin ? [22, 30] : [])],
+    widths: [13, 12, 12, 30, 14, 14, 48, 20, 14, 12, ...(admin ? [22, 30] : [])],
     frozenRows: 4,
     filterRow: 4,
     rows: [
@@ -80,6 +86,8 @@ export function ledgerWorkbook(ledger: Ledger, today: string, admin = false): Bu
             line && line.credit > 0 ? { value: line.credit, style: "money" } : null,
             { value: row.memo, style: "wrap" },
             row.label,
+            line?.account === CASH_USD && row.usd ? { value: row.usd, style: "money" } : null,
+            line?.account === CASH_USD && row.rate ? { value: row.rate, style: "money" } : null,
             ...row.extra,
           ] as Cell[],
         })),
@@ -154,7 +162,9 @@ export function ledgerWorkbook(ledger: Ledger, today: string, admin = false): Bu
       header(["الوضع الآن", "المبلغ"]),
       ...(
         [
-          ["الموجود في الصندوق", state.balances["1100"] ?? 0],
+          ["صندوق الليرة السورية", state.balances[CASH] ?? 0],
+          ["صندوق الدولار (بقيمته بالليرة)", state.balances[CASH_USD] ?? 0],
+          ["عدد الدولارات الموجودة", state.usd],
           ["كل ما تملكه المبادرة (الأصول)", byCode.get("1") ?? 0],
           ["ما عليها أن تدفعه (الالتزامات)", byCode.get("2") ?? 0],
           ["صافي الأصول", (byCode.get("3") ?? 0) + openSurplus(state)],

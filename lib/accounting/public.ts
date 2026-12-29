@@ -2,6 +2,7 @@ import { formatMonth } from "../employees";
 import {
   ADMIN_SALARIES,
   CASH,
+  CASH_USD,
   CHARITY,
   COST_OF_SALES,
   DONATIONS_CASH,
@@ -31,15 +32,19 @@ export type PublicEntry = {
   lines: EntryLine[];
   /** "cancelled" was undone later, "correction" is what undid it. */
   status: "normal" | "cancelled" | "correction";
-  /** Change in cash. */
+  /** Change in cash, dollars included at their cost in pounds. */
   cash: number;
+  usd?: number;
+  rate?: number;
   inKind: boolean;
 };
+
+const isCash = (code: string) => code === CASH || code === CASH_USD;
 
 const cashOf = (lines: EntryLine[]) =>
   round2(
     lines.reduce(
-      (sum, line) => (line.account === CASH ? sum + line.debit - line.credit : sum),
+      (sum, line) => (isCash(line.account) ? sum + line.debit - line.credit : sum),
       0,
     ),
   );
@@ -83,6 +88,8 @@ export function publicEntries(ledger: Ledger): PublicEntry[] {
             ? "normal"
             : "cancelled",
       cash: cashOf(entry.lines),
+      ...(entry.usd === undefined ? {} : { usd: entry.usd }),
+      ...(entry.rate === undefined ? {} : { rate: entry.rate }),
       inKind: entry.kind === "donation_in_kind" || (entry.kind === "migrated" && entry.lines.length === 0),
     });
   }
@@ -153,7 +160,7 @@ export function cashFlow(ledger: Ledger, entries: PublicEntry[]): CashFlow {
     const incoming = entry.cash > 0;
     const labels = incoming ? IN_LABELS : OUT_LABELS;
     let others = entry.lines.filter(
-      (line) => line.account !== CASH && (incoming ? line.credit : line.debit) > 0,
+      (line) => !isCash(line.account) && (incoming ? line.credit : line.debit) > 0,
     );
     // A cash sale also moves stock to cost; only the sale brought the money.
     if (incoming && others.some((line) => line.account === SALES)) {

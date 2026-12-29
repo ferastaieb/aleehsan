@@ -75,7 +75,7 @@ export default async function JournalPage({ searchParams }: PageProps) {
                     ) : null}
                   </p>
                 </div>
-                <EntryLines lines={entry.lines} names={names} />
+                <EntryLines lines={entry.lines} names={names} usd={entry.usd} rate={entry.rate} />
               </li>
             ))}
           </ol>

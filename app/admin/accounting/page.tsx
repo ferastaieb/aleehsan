@@ -64,7 +64,8 @@ export default async function AccountingPage({ searchParams }: PageProps) {
   const value = (code: string) => state.balances[code] ?? 0;
 
   const figures = [
-    { label: "الصندوق", amount: value(CASH) },
+    { label: "صندوق الليرة", amount: value(CASH) },
+    { label: "صندوق الدولار ($)", amount: state.usd },
     { label: "المخزون", amount: round2(value(RAW) + value(PACKAGING) + value(WIP) + value(FINISHED)) },
     { label: "لنا على الزبائن", amount: value(RECEIVABLES) },
     { label: "علينا للموردين والعاملين", amount: round2(-(value(SUPPLIERS) + value(WAGES_DUE))) },
@@ -75,10 +76,10 @@ export default async function AccountingPage({ searchParams }: PageProps) {
       <AdminHeader
         current="/admin/accounting"
         title="المحاسبة"
-        intro="سجّل ما حدث بكلمات عادية، والنظام يكتب القيد المحاسبي عنك."
+        intro="سجّل ما حدث بكلمات عادية، والنظام يكتب القيد المحاسبي عنك. كل المبالغ بالليرة السورية الجديدة: احذف صفرين من السعر القديم."
       />
       <div className="bg-brand-lime">
-        <dl className="mx-auto grid max-w-5xl grid-cols-2 gap-x-6 gap-y-4 px-5 py-5 md:grid-cols-4 md:px-6">
+        <dl className="mx-auto grid max-w-5xl grid-cols-2 gap-x-6 gap-y-4 px-5 py-5 md:grid-cols-5 md:px-6">
           {figures.map((figure) => (
             <div key={figure.label}>
               <dt className="text-[15px]">{figure.label}</dt>
@@ -110,7 +111,7 @@ export default async function AccountingPage({ searchParams }: PageProps) {
               <p className="mb-6 rounded-xl border border-brand-gold bg-[#fff6e3] px-5 py-4">
                 <strong>راجع الرصيد الافتتاحي.</strong>{" "}
                 {formatMoney(-value(UNVERIFIED))} من الأرصدة السابقة لم يُفصَّل
-                مصدرها. عُدّ الصندوق واختر «مطابقة الصندوق»، ثم «جرد البضاعة
+                مصدرها. عُدّ الصندوق واختر «مطابقة صندوق الليرة» و«مطابقة صندوق الدولار»، ثم «جرد البضاعة
                 الموجودة»، وأخيراً «اعتماد الأرصدة السابقة».
               </p>
             ) : null}
@@ -270,7 +271,7 @@ function EntriesTab({
                   .join(" · ")}
               </p>
             ) : null}
-            <EntryLines lines={entry.lines} names={names} />
+            <EntryLines lines={entry.lines} names={names} usd={entry.usd} rate={entry.rate} />
             <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
               {running.has(entry.id) ? (
                 <p className="tabular-nums">الرصيد بعد القيد: <strong>{formatNumber(running.get(entry.id) ?? 0)}</strong></p>

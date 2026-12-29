@@ -334,12 +334,32 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
                     </label>
                     <div className="grid gap-3 md:grid-cols-2">
                       <label className="flex flex-col gap-2 text-sm">
-                        سعر القطعة (ليرة)
+                        سعر القطعة (ليرة جديدة)
                         <input
                           name={`product_price_${product.id}`}
                           type="number"
                           min="0"
                           defaultValue={product.price}
+                          className="rounded-xl border border-brand-sand bg-white px-4 py-2"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-2 text-sm">
+                        عدد القطع في الكيس (٠ إن لم يُبع بالكيس)
+                        <input
+                          name={`product_pack_size_${product.id}`}
+                          type="number"
+                          min="0"
+                          defaultValue={product.pack_size}
+                          className="rounded-xl border border-brand-sand bg-white px-4 py-2"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-2 text-sm">
+                        سعر الكيس (ليرة جديدة)
+                        <input
+                          name={`product_pack_price_${product.id}`}
+                          type="number"
+                          min="0"
+                          defaultValue={product.pack_price}
                           className="rounded-xl border border-brand-sand bg-white px-4 py-2"
                         />
                       </label>

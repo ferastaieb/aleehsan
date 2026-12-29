@@ -24,7 +24,15 @@ export function operationContext(
     today,
     balances: state.balances,
     stock: state.stock,
-    products: products.map(({ id, name, price }) => ({ id, name, price })),
+    products: products.map(({ id, name, price, pack_size, pack_price }) => ({
+      id,
+      name,
+      price,
+      pack_size,
+      pack_price,
+    })),
+    usd: state.usd,
+    lastRate: ledger.entries.findLast((entry) => entry.rate !== undefined)?.rate ?? null,
     openBatches: state.batches
       .filter((batch) => batch.status === "open")
       .map(({ id, name, product_id, wip }) => ({ id, name, product_id, cost: wip })),

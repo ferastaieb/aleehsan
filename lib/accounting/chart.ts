@@ -1,6 +1,8 @@
 import type { Account, AccountType, JournalTemplate } from "./types";
 
 export const CASH = "1100";
+/** Holds what the dollars cost in pounds; entries carry the dollar count. */
+export const CASH_USD = "1110";
 export const RECEIVABLES = "1200";
 export const RAW = "1310";
 export const PACKAGING = "1320";
@@ -15,6 +17,7 @@ export const UNVERIFIED = "3900";
 export const SALES = "4100";
 export const DONATIONS_CASH = "4210";
 export const DONATIONS_IN_KIND = "4220";
+export const EXCHANGE = "4300";
 export const CHARITY = "5100";
 export const ADMIN_SALARIES = "5200";
 export const PRINTING = "5300";
@@ -34,7 +37,8 @@ const account = (
 
 export const BASE_ACCOUNTS: Account[] = [
   account("1", "الأصول", "asset", null, "كل ما تملكه المبادرة الآن.", true),
-  account(CASH, "الصندوق", "asset", "1", "النقود الموجودة فعلاً."),
+  account(CASH, "صندوق الليرة السورية", "asset", "1", "النقود الموجودة فعلاً بالليرة الجديدة."),
+  account(CASH_USD, "صندوق الدولار", "asset", "1", "الدولارات الموجودة، بقيمتها بالليرة يوم دخولها."),
   account(RECEIVABLES, "العملاء", "asset", "1", "مبالغ بضاعة بيعت ولم يُدفع ثمنها بعد."),
   account("1300", "المخزون", "asset", "1", "مواد وأقراص موجودة بقيمة تكلفتها.", true),
   account(RAW, "مخزون مواد أولية", "asset", "1300", "طحين وسمن وسكر وغيرها لم تُستعمل بعد."),
@@ -58,6 +62,7 @@ export const BASE_ACCOUNTS: Account[] = [
   account("4200", "إيرادات تبرعات", "revenue", "4", "ما قدّمه المتبرعون.", true),
   account(DONATIONS_CASH, "تبرعات نقدية", "revenue", "4200", "تبرعات بالمال."),
   account(DONATIONS_IN_KIND, "تبرعات عينية", "revenue", "4200", "مواد أو معدات أو خدمات بدل المال."),
+  account(EXCHANGE, "فروق تصريف العملة", "revenue", "4", "ربح أو خسارة من تغيّر سعر الدولار بين شرائه وبيعه."),
 
   account("5", "المصروفات", "expense", null, "كل ما استُهلك أو صُرف.", true),
   account(CHARITY, "مصروفات العمل الخيري", "expense", "5", "ما وصل للعائلات والمشاريع مباشرة."),
@@ -126,6 +131,8 @@ export const BASE_TEMPLATES: JournalTemplate[] = [
   template("t-sale", "بيع على الحساب مع التكلفة", "بيع منتجات", [RECEIVABLES, COST_OF_SALES], [SALES, FINISHED]),
   template("t-collect", "قبض من عميل", "قبض من عميل", [CASH], [RECEIVABLES]),
   template("t-donation", "تبرع نقدي", "تبرع نقدي", [CASH], [DONATIONS_CASH]),
+  template("t-usd-buy", "تصريف من سوري إلى دولار", "تصريف: شراء دولار", [CASH_USD], [CASH]),
+  template("t-usd-sell", "تصريف من دولار إلى سوري", "تصريف: بيع دولار", [CASH], [CASH_USD, EXCHANGE]),
   template("t-charity", "صرف على العمل الخيري", "صرف على العمل الخيري", [CHARITY], [CASH]),
   template("t-equipment", "شراء معدات", "شراء معدات", [EQUIPMENT], [CASH]),
   template("t-depreciation", "إهلاك المعدات", "إهلاك المعدات", [DEPRECIATION], [DEPRECIATION_TOTAL]),

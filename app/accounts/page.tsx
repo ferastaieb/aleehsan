@@ -6,6 +6,7 @@ import FlowBars from "@/components/FlowBars";
 import {
   COST_OF_SALES,
   CASH,
+  CASH_USD,
   DEPRECIATION_TOTAL,
   EQUIPMENT,
   FINISHED,
@@ -20,7 +21,7 @@ import {
 } from "@/lib/accounting/chart";
 import { round2 } from "@/lib/accounting/engine";
 import { getBooks } from "@/lib/data";
-import { formatMoney, formatNumber } from "@/lib/format";
+import { formatDollars, formatMoney, formatNumber } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -29,6 +30,11 @@ export const metadata: Metadata = {
 };
 
 const QUESTIONS = [
+  {
+    question: "بأي ليرة هذه الأرقام؟",
+    answer:
+      "كلها بالليرة السورية الجديدة، أي بعد حذف صفرين. مبلغ ١٠٠٬٠٠٠ ليرة قديمة يظهر هنا ١٬٠٠٠ ليرة.",
+  },
   {
     question: "لماذا يظهر كل مبلغ مرتين في القيود؟",
     answer:
@@ -54,7 +60,7 @@ const QUESTIONS = [
 export default async function AccountsPage() {
   const { state, flow } = await getBooks();
   const value = (code: string) => state.balances[code] ?? 0;
-  const cash = value(CASH);
+  const cash = round2(value(CASH) + value(CASH_USD));
   const unverified = -value(UNVERIFIED);
 
   const owned = [
@@ -112,6 +118,13 @@ export default async function AccountsPage() {
                 </div>
               ),
             )}
+            {state.usd > 0 ? (
+              <p className="sm:col-span-5">
+                الموجود: {formatMoney(value(CASH))} في صندوق الليرة، و
+                {formatDollars(state.usd)} في صندوق الدولار قيمتها{" "}
+                {formatMoney(value(CASH_USD))}.
+              </p>
+            ) : null}
           </div>
         </section>
 

@@ -1,9 +1,9 @@
 "use server";
 
 import { isAdmin } from "@/lib/auth";
-import { fullChart, nextAccountCode } from "@/lib/accounting/chart";
+import { CASH_USD, fullChart, nextAccountCode } from "@/lib/accounting/chart";
 import { operationContext } from "@/lib/accounting/context";
-import { LedgerError, addEntry, reverseEntry } from "@/lib/accounting/engine";
+import { LedgerError, addEntry, reverseEntry, round2 } from "@/lib/accounting/engine";
 import { buildOperation, type Values } from "@/lib/accounting/operations";
 import type { Entry, Ledger } from "@/lib/accounting/types";
 import { loadStore, updateLedger } from "@/lib/db";
@@ -73,6 +73,8 @@ export type ManualEntry = {
   memo: string;
   party: string;
   note: string;
+  /** Dollars moved, without a sign; the entry's lines give the direction. */
+  usd: string;
   lines: { account: string; debit: string; credit: string }[];
 };
 
@@ -96,6 +98,11 @@ export async function saveManualEntry(
       .filter((line) => line.account || line.debit || line.credit);
     if (lines.length === 0) throw new LedgerError("أضف أسطر القيد.");
     if (clean(input.date) > todayInSyria()) throw new LedgerError("التاريخ في المستقبل.");
+    const dollarCost = lines.reduce(
+      (sum, line) => (line.account === CASH_USD ? sum + line.debit - line.credit : sum),
+      0,
+    );
+    const dollars = Math.abs(read(input.usd));
     const party = clean(input.party);
     const note = clean(input.note);
     const { ledger: next, entry } = addEntry(ledger, {
@@ -105,6 +112,12 @@ export async function saveManualEntry(
         kind: "manual",
         lines,
         key: clean(key, 40),
+        ...(dollarCost !== 0 && dollars > 0
+          ? {
+              usd: Math.sign(dollarCost) * dollars,
+              rate: round2(Math.abs(dollarCost) / dollars),
+            }
+          : {}),
         ...(party ? { party } : {}),
         ...(note ? { note } : {}),
       },

@@ -5,7 +5,7 @@ import FloatingQuickActions from "@/components/FloatingQuickActions";
 import FlowBars from "@/components/FlowBars";
 import Gallery from "@/components/Gallery";
 import StampDisc from "@/components/StampDisc";
-import { CASH } from "@/lib/accounting/chart";
+import { CASH, CASH_USD } from "@/lib/accounting/chart";
 import { PHONE_HREF } from "@/lib/contact";
 import { getBooks, getSite, piecesSold } from "@/lib/data";
 import { formatMonth } from "@/lib/employees";
@@ -89,9 +89,9 @@ export default async function Home() {
         <section className="mx-auto max-w-6xl px-5 py-16 md:px-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <h2 className="text-4xl font-bold">في الصندوق الآن {formatMoney(state.balances[CASH] ?? 0)}</h2>
+              <h2 className="text-4xl font-bold">في الصندوق الآن {formatMoney((state.balances[CASH] ?? 0) + (state.balances[CASH_USD] ?? 0))}</h2>
               <p className="mt-2 text-brand-ink/75">
-                دخل {formatNumber(flow.totalIn)} وخرج {formatNumber(flow.totalOut)}
+                دخل {formatNumber(flow.totalIn)} وخرج {formatNumber(flow.totalOut)}، بالليرة السورية الجديدة
                 {latest ? `. آخر تحديث: ${formatMonth(latest.slice(0, 7))}.` : "."}
               </p>
             </div>

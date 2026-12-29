@@ -36,6 +36,9 @@ export type EntryKind =
   | "pay_expense"
   | "salary"
   | "count_cash"
+  | "buy_usd"
+  | "sell_usd"
+  | "count_usd"
   | "opening_stock"
   | "approve_opening"
   | "depreciation"
@@ -56,6 +59,10 @@ export type EntryDraft = {
   product?: number;
   /** Change in finished pieces of `product`: positive in, negative out. */
   qty?: number;
+  /** Change in dollars held: positive in, negative out. */
+  usd?: number;
+  /** New Syrian pounds per dollar, when dollars moved. */
+  rate?: number;
   /** Private: customer, supplier or donor name. */
   party?: string;
   /** Private. */
@@ -126,6 +133,8 @@ export type LedgerState = {
   /** Same, without year-end closing entries: lifetime revenue and expense. */
   activity: Record<string, number>;
   stock: Record<string, StockState>;
+  /** Dollars held. Their cost in pounds is the balance of CASH_USD. */
+  usd: number;
   batches: BatchState[];
   closedThrough: number | null;
 };

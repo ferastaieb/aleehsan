@@ -18,7 +18,7 @@ export default async function ProductsPage() {
     <>
       <PageHeader
         title="المنتجات"
-        intro="تُصنع بأيدي العائلات المستفيدة، وريعها بالكامل يعود لتشغيلهم ودعم مشاريعهم."
+        intro="تُصنع بأيدي العائلات المستفيدة، وريعها بالكامل يعود لتشغيلهم ودعم مشاريعهم. الأسعار بالليرة السورية الجديدة."
       />
       <main className="mx-auto max-w-6xl px-5 py-12 md:px-6">
         {products.length === 0 ? (
@@ -40,16 +40,25 @@ export default async function ProductsPage() {
                     <StampDisc className="mx-auto mt-[8%] w-[88%]" />
                   )}
                 </div>
-                <div className="mt-4 flex items-start justify-between gap-4">
-                  <h2 className="text-xl font-bold leading-snug">{product.name}</h2>
-                  <p className="shrink-0 rounded-full bg-brand-lime px-3 py-0.5 text-lg font-bold tabular-nums">
-                    {formatMoney(product.price)}
-                  </p>
-                </div>
+                <h2 className="mt-4 text-xl font-bold leading-snug">{product.name}</h2>
+                <dl className="mt-3 flex flex-wrap gap-2">
+                  <div className="rounded-xl bg-brand-lime px-4 py-1.5">
+                    <dt className="text-sm">القطعة</dt>
+                    <dd className="text-lg font-bold leading-tight tabular-nums">{formatMoney(product.price)}</dd>
+                  </div>
+                  {product.pack_size > 0 && product.pack_price > 0 ? (
+                    <div className="rounded-xl bg-brand-ivory px-4 py-1.5">
+                      <dt className="text-sm">كيس {formatPieces(product.pack_size)}</dt>
+                      <dd className="text-lg font-bold leading-tight tabular-nums">{formatMoney(product.pack_price)}</dd>
+                    </div>
+                  ) : null}
+                </dl>
                 <p className="mt-2 text-brand-ink/75">{product.description}</p>
-                <p className="mt-2 text-[15px] text-brand-ink/75">
-                  بيع منه {formatPieces(piecesSold(product, state))}
-                </p>
+                {piecesSold(product, state) > 0 ? (
+                  <p className="mt-2 text-[15px] text-brand-ink/75">
+                    بيع منه {formatPieces(piecesSold(product, state))}
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>
