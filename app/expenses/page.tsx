@@ -14,7 +14,7 @@ type PageProps = { searchParams: Promise<{ page?: string }> };
 
 export default async function ExpensesPage({ searchParams }: PageProps) {
   const [{ entries, flow }, params] = await Promise.all([getBooks(), searchParams]);
-  const expenses = entries.filter((entry) => entry.status === "normal" && entry.cash < 0);
+  const expenses = entries.filter((entry) => entry.status === "normal" && (entry.cash < 0 || (entry.cash === 0 && (entry.usd ?? 0) < 0)));
   const { page, pages, items } = paginate(expenses, params.page, 25);
 
   return (

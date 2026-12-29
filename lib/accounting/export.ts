@@ -111,7 +111,9 @@ export function ledgerWorkbook(ledger: Ledger, today: string, admin = false): Bu
       level,
       cells: [
         { value: account.code, style },
-        { value: `${"    ".repeat(level)}${account.name}`, style },
+        { value: `${"    ".repeat(level)}${account.name}${
+            account.code === CASH_USD ? ` (${state.usd} دولار)` : ""
+          }`, style },
         { value: TYPE_LABELS[account.type], style },
         {
           value: node.balance,
@@ -163,8 +165,7 @@ export function ledgerWorkbook(ledger: Ledger, today: string, admin = false): Bu
       ...(
         [
           ["صندوق الليرة السورية", state.balances[CASH] ?? 0],
-          ["صندوق الدولار (بقيمته بالليرة)", state.balances[CASH_USD] ?? 0],
-          ["عدد الدولارات الموجودة", state.usd],
+          ["صندوق الدولار (بالدولار)", state.usd],
           ["كل ما تملكه المبادرة (الأصول)", byCode.get("1") ?? 0],
           ["ما عليها أن تدفعه (الالتزامات)", byCode.get("2") ?? 0],
           ["صافي الأصول", (byCode.get("3") ?? 0) + openSurplus(state)],

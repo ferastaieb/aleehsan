@@ -37,7 +37,7 @@ export default async function AccountTreePage() {
               : `زادت المصروفات المفصّلة على الإيرادات المفصّلة بمقدار ${formatMoney(-surplus)}.`}
           </p>
         </div>
-        <AccountTree nodes={tree} entriesHref="/accounts/journal?account=" />
+        <AccountTree nodes={tree} entriesHref="/accounts/journal?account=" usd={state.usd} />
       </main>
     </>
   );

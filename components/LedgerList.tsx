@@ -1,6 +1,6 @@
 import type { PublicEntry } from "@/lib/accounting/public";
 import { formatDay } from "@/lib/employees";
-import { formatMoney } from "@/lib/format";
+import { formatDollars, formatMoney } from "@/lib/format";
 
 type LedgerListProps = {
   entries: PublicEntry[];
@@ -26,7 +26,9 @@ export default function LedgerList({ entries, emptyMessage }: LedgerListProps) {
             <p className="text-sm text-brand-ink/65">{formatDay(entry.date)}</p>
           </div>
           <p className="text-lg font-bold tabular-nums">
-            {entry.cash === 0 ? (
+            {entry.cash === 0 && entry.usd ? (
+              formatDollars(Math.abs(entry.usd))
+            ) : entry.cash === 0 ? (
               <span className="text-[15px] font-medium text-brand-ink/70">مساهمة غير نقدية</span>
             ) : (
               formatMoney(Math.abs(entry.cash))

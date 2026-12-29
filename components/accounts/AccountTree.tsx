@@ -1,22 +1,27 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { CASH_USD } from "@/lib/accounting/chart";
 import type { TreeNode } from "@/lib/accounting/engine";
-import { formatNumber } from "@/lib/format";
+import { formatDollars, formatMoney, formatNumber } from "@/lib/format";
 
 type AccountTreeProps = {
   nodes: TreeNode[];
   /** Page that lists one account's entries; the code is appended. */
   entriesHref: string;
+  /** Dollars held; that account shows them instead of pounds. */
+  usd: number;
 };
 
 function Row({
   node,
   level,
+  usd,
   children,
 }: {
   node: TreeNode;
   level: number;
+  usd: number;
   children?: ReactNode;
 }) {
   const { account, balance } = node;
@@ -40,7 +45,12 @@ function Row({
           balance === 0 ? "text-brand-ink/50" : ""
         } ${balance < 0 ? "text-red-700" : ""} ${level === 0 ? "text-xl" : ""}`}
       >
-        {formatNumber(balance)}
+        {account.code === CASH_USD ? formatDollars(usd) : formatNumber(balance)}
+        {account.code === CASH_USD && balance !== 0 ? (
+          <span className="block text-sm font-normal text-brand-ink/65">
+            في الدفتر {formatMoney(balance)}
+          </span>
+        ) : null}
       </p>
     </div>
   );
@@ -50,10 +60,12 @@ function Branch({
   node,
   level,
   entriesHref,
+  usd,
 }: {
   node: TreeNode;
   level: number;
   entriesHref: string;
+  usd: number;
 }) {
   if (!node.account.group) {
     return (
@@ -62,14 +74,14 @@ function Branch({
         prefetch={false}
         className="block border-t border-brand-sand hover:bg-brand-ivory"
       >
-        <Row node={node} level={level} />
+        <Row node={node} level={level} usd={usd} />
       </Link>
     );
   }
   return (
     <details open className={level > 0 ? "border-t border-brand-sand" : ""}>
       <summary className={level === 0 ? "bg-brand-ivory" : "hover:bg-brand-ivory"}>
-        <Row node={node} level={level}>
+        <Row node={node} level={level} usd={usd}>
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -90,6 +102,7 @@ function Branch({
           node={child}
           level={level + 1}
           entriesHref={entriesHref}
+          usd={usd}
         />
       ))}
     </details>
@@ -97,7 +110,7 @@ function Branch({
 }
 
 /** The whole chart of accounts; groups open and close without JavaScript. */
-export default function AccountTree({ nodes, entriesHref }: AccountTreeProps) {
+export default function AccountTree({ nodes, entriesHref, usd }: AccountTreeProps) {
   return (
     <div className="grid gap-5">
       {nodes.map((node) => (
@@ -105,7 +118,7 @@ export default function AccountTree({ nodes, entriesHref }: AccountTreeProps) {
           key={node.account.code}
           className="overflow-hidden rounded-2xl border border-brand-sand bg-white"
         >
-          <Branch node={node} level={0} entriesHref={entriesHref} />
+          <Branch node={node} level={0} entriesHref={entriesHref} usd={usd} />
         </div>
       ))}
     </div>

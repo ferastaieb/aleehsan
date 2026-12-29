@@ -6,7 +6,6 @@ import FlowBars from "@/components/FlowBars";
 import {
   COST_OF_SALES,
   CASH,
-  CASH_USD,
   DEPRECIATION_TOTAL,
   EQUIPMENT,
   FINISHED,
@@ -60,11 +59,12 @@ const QUESTIONS = [
 export default async function AccountsPage() {
   const { state, flow } = await getBooks();
   const value = (code: string) => state.balances[code] ?? 0;
-  const cash = round2(value(CASH) + value(CASH_USD));
+  const cash = value(CASH);
   const unverified = -value(UNVERIFIED);
 
   const owned = [
-    { label: "نقود في الصندوق", amount: cash },
+    { label: "صندوق الليرة", amount: cash },
+    ...(state.usd > 0 ? [{ label: "صندوق الدولار", amount: state.usd, unit: "دولار" }] : []),
     { label: "أفران ومعدات", amount: round2(value(EQUIPMENT) + value(DEPRECIATION_TOTAL)) },
     {
       label: "مواد ومنتجات في المخزون",
@@ -98,7 +98,7 @@ export default async function AccountsPage() {
               { sign: "−" },
               { label: "خرج", amount: flow.totalOut },
               { sign: "=" },
-              { label: "في الصندوق الآن", amount: cash, main: true },
+              { label: "في صندوق الليرة الآن", amount: cash, main: true },
             ].map((part, index) =>
               part.sign ? (
                 <span key={index} className="hidden text-4xl leading-none sm:block" aria-hidden="true">
@@ -120,9 +120,8 @@ export default async function AccountsPage() {
             )}
             {state.usd > 0 ? (
               <p className="sm:col-span-5">
-                الموجود: {formatMoney(value(CASH))} في صندوق الليرة، و
-                {formatDollars(state.usd)} في صندوق الدولار قيمتها{" "}
-                {formatMoney(value(CASH_USD))}.
+                وفي صندوق الدولار <strong>{formatDollars(state.usd)}</strong>. تبقى
+                بالدولار، وعند الحاجة تُصرَّف وتنتقل إلى صندوق الليرة ثم تُصرف منه.
               </p>
             ) : null}
           </div>
@@ -154,7 +153,10 @@ export default async function AccountsPage() {
               {owned.map((item) => (
                 <div key={item.label}>
                   <dt className="text-white/80">{item.label}</dt>
-                  <dd className="text-3xl font-bold tabular-nums">{formatNumber(item.amount)}</dd>
+                  <dd className="text-3xl font-bold tabular-nums">
+                    {formatNumber(item.amount)}
+                    {"unit" in item ? <span className="ms-1.5 text-base font-medium">{item.unit}</span> : null}
+                  </dd>
                 </div>
               ))}
             </dl>

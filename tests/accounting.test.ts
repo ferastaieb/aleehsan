@@ -262,13 +262,15 @@ test("dollars: bought, given, exchanged back and counted", () => {
   assert.equal(computeState(ledger).usd, 120);
 
   const entries = publicEntries(ledger);
-  assert.equal(entries[1].cash, 0, "changing pounds to dollars is neither income nor expense");
+  assert.equal(entries[2].cash, 0, "donated dollars reach the pound box only when exchanged");
   const flow = cashFlow(ledger, entries);
   assert.equal(
     flow.totalIn - flow.totalOut,
-    balance(ledger, "1100") + balance(ledger, "1110"),
-    "the summary adds up to both boxes",
+    balance(ledger, "1100"),
+    "the summary adds up to the pound box",
   );
+
+  assert.equal(flow.in.find((item) => item.label === "تصريف من صندوق الدولار")?.amount, 80 * 131);
 
   const loss = run(ledger, "sell_usd", { usd: "120", rate: "100" });
   assert.equal(balance(loss, "1110"), 0);

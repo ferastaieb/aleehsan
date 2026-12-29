@@ -4,6 +4,7 @@ import AccountsHeader from "@/components/accounts/AccountsHeader";
 import FlowBars from "@/components/FlowBars";
 import LedgerList from "@/components/LedgerList";
 import Pager, { paginate } from "@/components/Pager";
+import type { PublicEntry } from "@/lib/accounting/public";
 import { getBooks } from "@/lib/data";
 import { formatMoney } from "@/lib/format";
 
@@ -12,10 +13,13 @@ export const metadata: Metadata = { title: "الداخل" };
 
 type PageProps = { searchParams: Promise<{ page?: string }> };
 
+/** Dollars given or found; buying dollars with pounds is not income. */
+const isDollarIncome = (entry: PublicEntry) => (entry.usd ?? 0) > 0 && entry.cash === 0;
+
 export default async function IncomePage({ searchParams }: PageProps) {
   const [{ entries, flow }, params] = await Promise.all([getBooks(), searchParams]);
   const income = entries.filter(
-    (entry) => entry.status === "normal" && (entry.cash > 0 || entry.inKind),
+    (entry) => entry.status === "normal" && (entry.cash > 0 || entry.inKind || isDollarIncome(entry)),
   );
   const { page, pages, items } = paginate(income, params.page, 25);
 

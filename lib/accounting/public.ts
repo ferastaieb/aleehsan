@@ -7,6 +7,7 @@ import {
   COST_OF_SALES,
   DONATIONS_CASH,
   EQUIPMENT,
+  EXCHANGE,
   PACKAGING,
   RAW,
   RECEIVABLES,
@@ -32,19 +33,17 @@ export type PublicEntry = {
   lines: EntryLine[];
   /** "cancelled" was undone later, "correction" is what undid it. */
   status: "normal" | "cancelled" | "correction";
-  /** Change in cash, dollars included at their cost in pounds. */
+  /** Change in the pound box. Dollars count here only once exchanged. */
   cash: number;
   usd?: number;
   rate?: number;
   inKind: boolean;
 };
 
-const isCash = (code: string) => code === CASH || code === CASH_USD;
-
 const cashOf = (lines: EntryLine[]) =>
   round2(
     lines.reduce(
-      (sum, line) => (isCash(line.account) ? sum + line.debit - line.credit : sum),
+      (sum, line) => (line.account === CASH ? sum + line.debit - line.credit : sum),
       0,
     ),
   );
@@ -123,12 +122,15 @@ export function publicEntries(ledger: Ledger): PublicEntry[] {
 
 /** Everyday words for the other side of a cash movement. */
 const IN_LABELS: Record<string, string> = {
+  [CASH_USD]: "تصريف من صندوق الدولار",
+  [EXCHANGE]: "تصريف من صندوق الدولار",
   [SALES]: "بيع المنتجات",
   [RECEIVABLES]: "بيع المنتجات",
   [DONATIONS_CASH]: "تبرعات",
   [UNVERIFIED]: "أرصدة سابقة قيد التدقيق",
 };
 const OUT_LABELS: Record<string, string> = {
+  [CASH_USD]: "شراء دولار",
   [EQUIPMENT]: "أفران ومعدات",
   [RAW]: "مواد الإنتاج والتغليف",
   [PACKAGING]: "مواد الإنتاج والتغليف",
@@ -160,7 +162,7 @@ export function cashFlow(ledger: Ledger, entries: PublicEntry[]): CashFlow {
     const incoming = entry.cash > 0;
     const labels = incoming ? IN_LABELS : OUT_LABELS;
     let others = entry.lines.filter(
-      (line) => !isCash(line.account) && (incoming ? line.credit : line.debit) > 0,
+      (line) => line.account !== CASH && (incoming ? line.credit : line.debit) > 0,
     );
     // A cash sale also moves stock to cost; only the sale brought the money.
     if (incoming && others.some((line) => line.account === SALES)) {

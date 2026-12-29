@@ -8,6 +8,7 @@ import Pager, { paginate } from "@/components/Pager";
 import {
   BASE_TEMPLATES,
   CASH,
+  CASH_USD,
   FINISHED,
   PACKAGING,
   RAW,
@@ -26,7 +27,7 @@ import type { Account, Entry, Ledger, LedgerState } from "@/lib/accounting/types
 import { isAdmin } from "@/lib/auth";
 import { loadLedger, loadStore } from "@/lib/db";
 import { formatDay, todayInSyria } from "@/lib/employees";
-import { formatMoney, formatNumber, formatPieces, formatWhole } from "@/lib/format";
+import { formatDollars, formatMoney, formatNumber, formatPieces, formatWhole } from "@/lib/format";
 
 import AdminHeader from "../AdminHeader";
 import JournalForm from "./JournalForm";
@@ -151,6 +152,7 @@ export default async function AccountingPage({ searchParams }: PageProps) {
             </div>
             <AccountTree
               nodes={buildTree(chart, state)}
+              usd={state.usd}
               entriesHref="/admin/accounting?tab=entries&account="
             />
             <AddAccountForm
@@ -187,6 +189,8 @@ function EntriesTab({
   const account = chart.find((item) => item.code === params.account);
   const query = params.q?.trim() ?? "";
 
+  const inDollars = account?.code === CASH_USD;
+
   // The running balance is worked out over every entry, before filtering.
   const running = new Map<number, number>();
   let matches: Entry[] = ledger.entries;
@@ -194,8 +198,9 @@ function EntriesTab({
     matches = matches.filter((entry) => entry.lines.some((line) => line.account === account.code));
     let sum = 0;
     for (const entry of matches) {
+      if (inDollars) sum += entry.usd ?? 0;
       for (const line of entry.lines) {
-        if (line.account === account.code) {
+        if (!inDollars && line.account === account.code) {
           sum += (line.debit - line.credit) * naturalSign(account.type);
         }
       }
@@ -274,7 +279,7 @@ function EntriesTab({
             <EntryLines lines={entry.lines} names={names} usd={entry.usd} rate={entry.rate} />
             <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
               {running.has(entry.id) ? (
-                <p className="tabular-nums">الرصيد بعد القيد: <strong>{formatNumber(running.get(entry.id) ?? 0)}</strong></p>
+                <p className="tabular-nums">الرصيد بعد القيد: <strong>{(inDollars ? formatDollars : formatNumber)(running.get(entry.id) ?? 0)}</strong></p>
               ) : (
                 <span />
               )}

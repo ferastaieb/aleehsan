@@ -259,7 +259,7 @@ const rateField = (when?: Field["when"]): Field =>
       const total = parseNumber(values.usd) * parseNumber(values.rate);
       return total > 0
         ? `المجموع: ${formatMoney(round2(total))}.`
-        : "السعر القديم بعد حذف صفرين. مثال: ١٢٬٠٠٠ قديمة تُكتب ١٢٠.";
+        : "السعر الفعلي وقت العملية بعد حذف صفرين. مثال: ١٢٬٠٠٠ قديمة تُكتب ١٢٠.";
     },
     ...(when ? { when } : {}),
   });
@@ -845,7 +845,8 @@ export const OPERATIONS: Operation[] = [
             rate,
           },
           plain: [
-            `يدخل صندوق الدولار ${formatDollars(usd)}، وقيمتها ${formatMoney(value)}، وتُسجَّل تبرعاً.`,
+            `يدخل صندوق الدولار ${formatDollars(usd)} وتبقى بالدولار حتى تصرّفها.`,
+            `تُسجَّل في الدفتر تبرعاً بقيمة ${formatMoney(value)} حسب سعر اليوم.`,
           ],
         };
       }
@@ -1006,7 +1007,7 @@ export const OPERATIONS: Operation[] = [
   {
     id: "sell_usd",
     title: "تصريف من دولار إلى سوري",
-    summary: "دفعت دولارات وأخذت ليرات.",
+    summary: "ينقل المبلغ إلى صندوق الليرة لتصرف منه.",
     group: "exchange",
     steps: [
       {
@@ -1094,7 +1095,7 @@ export const OPERATIONS: Operation[] = [
         },
         plain: [
           `${diff > 0 ? "يزيد" : "ينقص"} صندوق الدولار ${formatDollars(size)} ليصبح ${formatDollars(actual)}.`,
-          `قيمة الفرق ${formatMoney(worth)}.`,
+          `تُسجَّل قيمة الفرق في الدفتر ${formatMoney(worth)}. لا يتغير صندوق الليرة.`,
         ],
       };
     },
