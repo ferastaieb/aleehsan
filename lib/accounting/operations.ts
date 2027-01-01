@@ -411,6 +411,13 @@ const simple = (
   plain,
 });
 
+/** Where the price of equipment came from. */
+export const EQUIPMENT_PAYMENTS: [string, string][] = [
+  ["cash", "دُفع الآن من الصندوق"],
+  ["credit", "على الحساب، يُدفع لاحقاً"],
+  ["old", "اشتُري من قبل، ولا يُخصم من الصندوق"],
+];
+
 export const OPERATIONS: Operation[] = [
   {
     id: "start_batch",
@@ -837,10 +844,7 @@ export const OPERATIONS: Operation[] = [
         fields: [
           { ...detailField("اسم المعدات", "مثال: فرن غاز."), optional: false },
           money("amount", "الثمن", { hint: cashHint }),
-          choice("pay", "الدفع", [
-            ["cash", "دُفع الآن من الصندوق"],
-            ["credit", "على الحساب، يُدفع لاحقاً"],
-          ]),
+          choice("pay", "الدفع", EQUIPMENT_PAYMENTS),
           partyField("اسم المورد", onCredit),
           dateField,
           noteField,
@@ -849,16 +853,21 @@ export const OPERATIONS: Operation[] = [
     ],
     build: (_context, values) => {
       const value = amount(values, "amount", "الثمن");
+      const isOld = values.pay === "old";
       const detail = text(values, "detail");
       if (!detail) throw new LedgerError("اكتب اسم المعدات.");
       return simple(
         "buy_equipment",
         values,
-        `شراء معدات: ${detail}`,
-        lines(dr(EQUIPMENT, value), cr(onCredit(values) ? SUPPLIERS : CASH, value)),
+        isOld ? `رصيد افتتاحي: معدات موجودة من قبل: ${detail}` : `شراء معدات: ${detail}`,
+        lines(dr(EQUIPMENT, value), cr(isOld ? OPENING : onCredit(values) ? SUPPLIERS : CASH, value)),
         [
           `تزيد معدات المبادرة بقيمة ${formatMoney(value)}.`,
-          onCredit(values) ? "يصبح المبلغ ديناً للمورد." : `ينقص الصندوق ${formatMoney(value)}.`,
+          isOld
+            ? "لا يتغير الصندوق."
+            : onCredit(values)
+              ? "يصبح المبلغ ديناً للمورد."
+              : `ينقص الصندوق ${formatMoney(value)}.`,
         ],
       );
     },

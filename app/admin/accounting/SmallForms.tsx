@@ -11,7 +11,7 @@ import {
 } from "./actions";
 import { inputClass, primaryButton } from "./ui";
 
-function useAction() {
+export function useAction() {
   const router = useRouter();
   const [result, setResult] = useState<ActionResult | null>(null);
   const [pending, start] = useTransition();
@@ -31,7 +31,7 @@ function useAction() {
   return { result, pending, run };
 }
 
-function Result({ result }: { result: ActionResult | null }) {
+export function Result({ result }: { result: ActionResult | null }) {
   if (!result) return null;
   return (
     <p

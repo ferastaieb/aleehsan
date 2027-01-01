@@ -10,6 +10,9 @@ export const AUTH_COOKIE = "charty_admin";
 // this public repository's history.
 const ADMIN_PASSWORD = process.env.CHARTY_ADMIN_PASSWORD || "1234@@Ff";
 
+/** False while anyone who reads the public code can sign in. */
+export const hasOwnPassword = Boolean(process.env.CHARTY_ADMIN_PASSWORD);
+
 function safeEqual(first: string, second: string) {
   const a = Buffer.from(first);
   const b = Buffer.from(second);

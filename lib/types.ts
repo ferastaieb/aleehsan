@@ -114,3 +114,33 @@ export type Payroll = {
   employees: Employee[];
   payments: SalaryPayment[];
 };
+
+/** A tool or machine on hand. Listing one does not touch the books. */
+export type Equipment = {
+  id: number;
+  name: string;
+  qty: number;
+  note: string;
+  /** The ledger entry that recorded its price, when it has one. */
+  entry?: number;
+  /** Set by the browser so a retried submit is saved once. */
+  key?: string;
+};
+
+export type Recipe = {
+  id: number;
+  name: string;
+  /** Pieces one batch gives; 0 when not written. */
+  pieces: number;
+  ingredients: { name: string; amount: string }[];
+  method: string;
+  updated_at: string;
+  key?: string;
+};
+
+/** Private to the admin: never loaded by public pages. */
+export type Workshop = {
+  version: number;
+  equipment: Equipment[];
+  recipes: Recipe[];
+};

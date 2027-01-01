@@ -5,6 +5,8 @@ import { logoutAdmin } from "./actions";
 const SECTIONS = [
   { href: "/admin/accounting", label: "المحاسبة" },
   { href: "/admin/customers", label: "ديون الزبائن" },
+  { href: "/admin/warehouse", label: "المستودع" },
+  { href: "/admin/recipes", label: "الخلطات" },
   { href: "/admin/employees", label: "الموظفون" },
   { href: "/admin", label: "محتوى الموقع" },
 ] as const;

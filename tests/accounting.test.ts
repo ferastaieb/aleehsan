@@ -30,6 +30,7 @@ import type { Employee } from "../lib/types";
 import { whatsappHref } from "../lib/contact";
 import { formatMonth } from "../lib/employees";
 import { parseNumber } from "../lib/format";
+import { equipmentName, priceIn, readEquipment, readRecipe, unlistedEquipment } from "../lib/workshop";
 
 const TODAY = "2026-12-29";
 const PRODUCTS = [
@@ -408,6 +409,34 @@ test("balances on a past day leave out mistakes corrected later", () => {
     ledgerAt(ledger, TODAY).entries.map((entry) => entry.date),
     ["2026-12-10", "2026-12-20", "2026-12-28"],
   );
+});
+
+test("equipment bought earlier joins the books without touching the box", () => {
+  let ledger = run(emptyLedger(), "donation_cash", { amount: "500" });
+  ledger = run(ledger, "buy_equipment", { detail: "ميزان", amount: "300", pay: "old" });
+  assert.equal(balance(ledger, "1100"), 500);
+  assert.equal(balance(ledger, "1510"), 300);
+  assert.equal(balance(ledger, "3200"), -300);
+  ledger = run(ledger, "buy_equipment", { detail: "صينية", amount: "100", pay: "cash" });
+  assert.equal(balance(ledger, "1100"), 400);
+
+  const missing = unlistedEquipment(ledger, [{ id: 1, name: "ميزان", qty: 1, note: "", entry: 2 }]);
+  assert.deepEqual(missing.map((entry) => [equipmentName(entry), priceIn(entry)]), [["صينية", 100]]);
+  assert.equal(equipmentName(ledger.entries[1]), "ميزان");
+  const undone = reverseEntry(ledger, 3, TODAY).ledger;
+  assert.deepEqual(unlistedEquipment(undone, []).map((entry) => entry.id), [2]);
+});
+
+test("equipment and recipes are checked before saving", () => {
+  assert.deepEqual(readEquipment({ name: " ميزان ", qty: "٢", note: "" }), { name: "ميزان", qty: 2, note: "" });
+  assert.throws(() => readEquipment({ name: "", qty: "1", note: "" }), /اسم/);
+  assert.throws(() => readEquipment({ name: "ميزان", qty: "1.5", note: "" }), /عدداً صحيحاً/);
+
+  const recipe = { name: "خلطة", pieces: "", method: "", ingredients: [{ name: "مادة", amount: "٥ كغ" }, { name: "", amount: " " }] };
+  assert.deepEqual(readRecipe(recipe).ingredients, [{ name: "مادة", amount: "٥ كغ" }]);
+  assert.equal(readRecipe({ ...recipe, pieces: "١٣٦" }).pieces, 136);
+  assert.throws(() => readRecipe({ ...recipe, ingredients: [] }), /مادة واحدة/);
+  assert.throws(() => readRecipe({ ...recipe, ingredients: [{ name: "مادة", amount: "" }] }), /مقدار «مادة»/);
 });
 
 test("WhatsApp links are for mobile numbers only", () => {

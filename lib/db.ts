@@ -37,6 +37,7 @@ import type {
   Settings,
   Store,
   Story,
+  Workshop,
 } from "./types";
 
 const CHARTY_TABLE_NAME = "ChartyTable";
@@ -47,6 +48,8 @@ const PAYROLL_KEY = "EMPLOYEES";
 const VISITORS_KEY = "VISITORS";
 // All the books in one item: one read shows everything, one write is atomic.
 const LEDGER_KEY = "LEDGER";
+// Equipment and secret recipes, apart from anything visitors load.
+const WORKSHOP_KEY = "WORKSHOP";
 const DETAILS_TABLE_NAME = "ChartyDetailsTable";
 const DETAILS_KEY = "DETAILS";
 
@@ -56,6 +59,7 @@ const projectStorePath = path.join(projectDataDir, "store.json");
 const projectDetailsPath = path.join(projectDataDir, "details.json");
 const projectPayrollPath = path.join(projectDataDir, "payroll.json");
 const projectLedgerPath = path.join(projectDataDir, "ledger.json");
+const projectWorkshopPath = path.join(projectDataDir, "workshop.json");
 
 const storeMode =
   process.env.CHARTY_STORE_MODE ??
@@ -808,6 +812,67 @@ export function loadPublicStore(): Promise<Store> {
 
 // DynamoDB refuses items above 400 KB. Compressed, that is about ten
 // thousand entries; stop earlier with a clear message instead of a crash.
+export async function loadWorkshop(): Promise<Workshop> {
+  let raw: Partial<Workshop> | undefined;
+  if (isLocalStore) {
+    if (fs.existsSync(projectWorkshopPath)) {
+      raw = JSON.parse(fs.readFileSync(projectWorkshopPath, "utf8"));
+    }
+  } else {
+    const response = await docClient.send(
+      new GetCommand({
+        TableName: CHARTY_TABLE_NAME,
+        Key: { pk: WORKSHOP_KEY },
+        ConsistentRead: true,
+      }),
+    );
+    raw = response.Item;
+  }
+  return {
+    version: raw?.version ?? 0,
+    equipment: raw?.equipment ?? [],
+    recipes: raw?.recipes ?? [],
+  };
+}
+
+/** `workshop` carries the version it was read with; a newer one is refused. */
+const workshopPut = ({ version, equipment, recipes }: Workshop) => ({
+  TableName: CHARTY_TABLE_NAME,
+  Item: { pk: WORKSHOP_KEY, version: version + 1, equipment, recipes },
+  ...(version === 0
+    ? { ConditionExpression: "attribute_not_exists(pk)" }
+    : {
+        ConditionExpression: "version = :previous",
+        ExpressionAttributeValues: { ":previous": version },
+      }),
+});
+
+function writeLocalWorkshopFile(workshop: Workshop): void {
+  fs.mkdirSync(projectDataDir, { recursive: true });
+  fs.writeFileSync(
+    projectWorkshopPath,
+    JSON.stringify({ ...workshop, version: workshop.version + 1 }, null, 2),
+    "utf8",
+  );
+}
+
+/** Applies `change` to the latest list, again if someone saved in between. */
+export async function updateWorkshop(change: (workshop: Workshop) => Workshop): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const current = await loadWorkshop();
+    const next = change(current);
+    if (next === current) return;
+    if (isLocalStore) return writeLocalWorkshopFile(next);
+    try {
+      await docClient.send(new PutCommand(workshopPut(next)));
+      return;
+    } catch (error) {
+      if ((error as { name?: string }).name !== "ConditionalCheckFailedException") throw error;
+    }
+  }
+  throw new LedgerError("هناك من يسجّل في الوقت نفسه. أعد المحاولة بعد لحظات.");
+}
+
 const MAX_LEDGER_BYTES = 380_000;
 
 function normalizeLedger(raw: Partial<Ledger> | null): Ledger | null {
@@ -848,16 +913,20 @@ async function readLedger(): Promise<Ledger | null> {
   return ledger;
 }
 
+/** Records saved in the same transaction as the books. */
+type Alongside = { payroll?: Payroll; workshop?: Workshop };
+
 /** Returns false when someone else saved first. */
 async function writeLedger(
   ledger: Ledger,
   previousVersion: number | null,
-  payroll?: Payroll,
+  { payroll, workshop }: Alongside = {},
 ): Promise<boolean> {
   if (isLocalStore) {
     fs.mkdirSync(projectDataDir, { recursive: true });
     fs.writeFileSync(projectLedgerPath, JSON.stringify(ledger, null, 1), "utf8");
     if (payroll) writeLocalPayrollFile(payroll);
+    if (workshop) writeLocalWorkshopFile(workshop);
     return true;
   }
 
@@ -877,10 +946,14 @@ async function writeLedger(
         }),
   };
   try {
-    if (payroll) {
+    if (payroll || workshop) {
       await docClient.send(
         new TransactWriteCommand({
-          TransactItems: [{ Put: ledgerPut }, { Put: payrollPut(payroll) }],
+          TransactItems: [
+            { Put: ledgerPut },
+            ...(payroll ? [{ Put: payrollPut(payroll) }] : []),
+            ...(workshop ? [{ Put: workshopPut(workshop) }] : []),
+          ],
         }),
       );
     } else {
@@ -938,20 +1011,20 @@ export function loadPublicLedger(): Promise<Ledger> {
 
 /**
  * Applies `change` to the latest books and saves them, retrying when another
- * admin saved in between. A payroll returned by `change` is saved in the same
- * transaction, so a salary payment and its entry never drift apart.
+ * admin saved in between. A payroll or workshop returned by `change` is saved
+ * in the same transaction, so a payment and its entry never drift apart.
  */
 export async function updateLedger(
   change: (ledger: Ledger) =>
-    | { ledger: Ledger; payroll?: Payroll }
-    | Promise<{ ledger: Ledger; payroll?: Payroll }>,
+    | ({ ledger: Ledger } & Alongside)
+    | Promise<{ ledger: Ledger } & Alongside>,
 ): Promise<Ledger> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const current = await loadLedger();
-    const { ledger, payroll } = await change(current);
-    if (ledger === current && !payroll) return current;
+    const { ledger, ...alongside } = await change(current);
+    if (ledger === current && !alongside.payroll && !alongside.workshop) return current;
     const next = { ...ledger, version: current.version + 1 };
-    if (await writeLedger(next, current.version, payroll)) {
+    if (await writeLedger(next, current.version, alongside)) {
       clearCache();
       return next;
     }
