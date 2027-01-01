@@ -21,19 +21,19 @@ import {
   naturalSign,
 } from "@/lib/accounting/chart";
 import { operationContext } from "@/lib/accounting/context";
-import { buildTree, computeState, round2 } from "@/lib/accounting/engine";
+import { buildTree, computeState, ledgerAt, round2 } from "@/lib/accounting/engine";
 import { KIND_LABELS } from "@/lib/accounting/operations";
 import type { Account, Entry, Ledger, LedgerState } from "@/lib/accounting/types";
 import { isAdmin } from "@/lib/auth";
 import { loadLedger, loadPayroll, loadStore } from "@/lib/db";
-import { formatDay, todayInSyria } from "@/lib/employees";
+import { formatDay, isDateOnly, todayInSyria } from "@/lib/employees";
 import { formatDollars, formatMoney, formatNumber, formatPieces, formatWhole } from "@/lib/format";
 
 import AdminHeader from "../AdminHeader";
 import JournalForm from "./JournalForm";
 import SimpleDesk from "./SimpleDesk";
 import { AddAccountForm, CancelEntryButton, SettingsForm } from "./SmallForms";
-import { secondaryButton } from "./ui";
+import { inputClass, secondaryButton } from "./ui";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "المحاسبة", robots: { index: false } };
@@ -48,7 +48,7 @@ const TABS = [
 ] as const;
 
 type PageProps = {
-  searchParams: Promise<{ tab?: string; page?: string; account?: string; q?: string }>;
+  searchParams: Promise<{ tab?: string; page?: string; account?: string; q?: string; to?: string }>;
 };
 
 export default async function AccountingPage({ searchParams }: PageProps) {
@@ -61,7 +61,13 @@ export default async function AccountingPage({ searchParams }: PageProps) {
   const [ledger, store] = await Promise.all([loadLedger(), loadStore()]);
   const employees = tab === "simple" ? (await loadPayroll()).employees : [];
   const today = todayInSyria();
-  const state = computeState(ledger);
+  // A past day can be chosen where balances are read, not where work is recorded.
+  const asOf =
+    (tab === "accounts" || tab === "entries") && isDateOnly(params.to) && params.to < today
+      ? params.to
+      : null;
+  const shown = asOf ? ledgerAt(ledger, asOf) : ledger;
+  const state = computeState(shown);
   const chart = fullChart(ledger.accounts);
   const value = (code: string) => state.balances[code] ?? 0;
 
@@ -81,6 +87,11 @@ export default async function AccountingPage({ searchParams }: PageProps) {
         intro="سجّل ما حدث بكلمات عادية، والنظام يكتب القيد المحاسبي عنك. كل المبالغ بالليرة السورية الجديدة: احذف صفرين من السعر القديم."
       />
       <div className="bg-brand-lime">
+        {asOf ? (
+          <p className="mx-auto max-w-5xl px-5 pt-5 font-bold md:px-6">
+            الأرصدة في نهاية يوم {formatDay(asOf)}
+          </p>
+        ) : null}
         <dl className="mx-auto grid max-w-5xl grid-cols-2 gap-x-6 gap-y-4 px-5 py-5 md:grid-cols-5 md:px-6">
           {figures.map((figure) => (
             <div key={figure.label}>
@@ -146,11 +157,40 @@ export default async function AccountingPage({ searchParams }: PageProps) {
         ) : null}
 
         {tab === "entries" ? (
-          <EntriesTab ledger={ledger} chart={chart} params={params} />
+          <EntriesTab ledger={shown} chart={chart} params={params} asOf={asOf} today={today} />
         ) : null}
 
         {tab === "accounts" ? (
           <div className="grid gap-8">
+            <form className="rounded-2xl bg-brand-ivory p-5 md:p-7">
+              <input type="hidden" name="tab" value="accounts" />
+              <label htmlFor="balances-to" className="mb-2 block text-lg font-bold">
+                الأرصدة من البداية حتى تاريخ
+              </label>
+              <div className="flex flex-wrap gap-3">
+                <div className="w-full sm:w-56">
+                  <input
+                    key={asOf ?? today}
+                    id="balances-to"
+                    name="to"
+                    type="date"
+                    required
+                    max={today}
+                    defaultValue={asOf ?? today}
+                    className={inputClass}
+                  />
+                </div>
+                <button type="submit" className={secondaryButton}>عرض</button>
+                {asOf ? (
+                  <Link href="/admin/accounting?tab=accounts" className={secondaryButton}>
+                    أرصدة اليوم
+                  </Link>
+                ) : null}
+              </div>
+              <p className="mt-3 text-[15px] text-brand-ink/75">
+                تدخل كل الحركات المؤرخة في ذلك اليوم أو قبله، ولا يدخل ما أُلغي بقيد تصحيح.
+              </p>
+            </form>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-brand-ink/75">اضغط أي حساب لترى كشف حركته.</p>
               <a href="/admin/accounting/export" download className={secondaryButton}>
@@ -160,7 +200,7 @@ export default async function AccountingPage({ searchParams }: PageProps) {
             <AccountTree
               nodes={buildTree(chart, state)}
               usd={state.usd}
-              entriesHref="/admin/accounting?tab=entries&account="
+              entriesHref={`/admin/accounting?tab=entries${asOf ? `&to=${asOf}` : ""}&account=`}
             />
             <AddAccountForm
               groups={chart
@@ -187,10 +227,14 @@ function EntriesTab({
   ledger,
   chart,
   params,
+  asOf,
+  today,
 }: {
   ledger: Ledger;
   chart: Account[];
   params: { page?: string; account?: string; q?: string };
+  asOf: string | null;
+  today: string;
 }) {
   const names = new Map(chart.map((item) => [item.code, item.name]));
   const account = chart.find((item) => item.code === params.account);
@@ -227,6 +271,7 @@ function EntriesTab({
       tab: "entries",
       ...(account ? { account: account.code } : {}),
       ...(query ? { q: query } : {}),
+      ...(asOf ? { to: asOf } : {}),
       page: String(target),
     })}`;
 
@@ -255,10 +300,22 @@ function EntriesTab({
           placeholder="ابحث بالاسم أو البيان أو رقم القيد"
           className="min-h-12 min-w-0 flex-1 basis-56 rounded-xl border border-brand-ink/25 px-4"
         />
+        <label className="flex items-center gap-2 max-md:w-full">
+          <span className="shrink-0">حتى تاريخ</span>
+          <input
+            key={asOf ?? today}
+            name="to"
+            type="date"
+            max={today}
+            defaultValue={asOf ?? today}
+            className="min-h-12 min-w-0 flex-1 rounded-xl border border-brand-ink/25 bg-white px-4"
+          />
+        </label>
         <button type="submit" className={secondaryButton}>عرض</button>
       </form>
       <p className="mb-4 text-brand-ink/75">
         {account ? `كشف حساب «${account.name}». ` : ""}العدد: {formatWhole(matches.length)}
+        {asOf ? `، حتى ${formatDay(asOf)}، دون القيود الملغاة` : ""}
       </p>
       <ol className="grid gap-4">
         {items.map((entry) => (

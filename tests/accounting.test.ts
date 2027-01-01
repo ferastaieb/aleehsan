@@ -9,6 +9,7 @@ import {
   buildTree,
   computeState,
   emptyLedger,
+  ledgerAt,
   openResults,
   openSurplus,
   reverseEntry,
@@ -384,6 +385,29 @@ test("each customer has an account of their own", () => {
   assert.ok(!dues(fixed).some(([name]) => name === "خطأ"));
 
   assert.ok(!JSON.stringify(publicEntries(undone)).includes("سري"));
+});
+
+test("balances on a past day leave out mistakes corrected later", () => {
+  const on = (ledger: Ledger, date: string, amount: string) =>
+    run(ledger, "donation_cash", { amount, date });
+  let ledger = on(emptyLedger(), "2026-12-20", "900");
+  ledger = on(ledger, "2026-12-28", "40");
+  // Entered twice by mistake, then corrected a day after the chosen date.
+  ledger = on(ledger, "2026-12-20", "900");
+  ledger = reverseEntry(ledger, 3, TODAY).ledger;
+  // Recorded late but dated earlier.
+  ledger = on(ledger, "2026-12-10", "5");
+
+  const cash = (date: string) => balance(ledgerAt(ledger, date), "1100");
+  assert.equal(cash("2026-12-09"), 0);
+  assert.equal(cash("2026-12-10"), 5);
+  assert.equal(cash("2026-12-20"), 905);
+  assert.equal(cash("2026-12-28"), 945);
+  assert.equal(cash(TODAY), balance(ledger, "1100"));
+  assert.deepEqual(
+    ledgerAt(ledger, TODAY).entries.map((entry) => entry.date),
+    ["2026-12-10", "2026-12-20", "2026-12-28"],
+  );
 });
 
 test("WhatsApp links are for mobile numbers only", () => {

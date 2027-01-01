@@ -140,6 +140,23 @@ export function computeState(ledger: Ledger): LedgerState {
   return { balances, activity, stock, usd: round2(usd), batches: [...batches.values()], closedThrough };
 }
 
+/**
+ * The books from the start to the end of `date`, in date order. A cancelled
+ * entry is left out together with its correction: corrections carry the day
+ * they were made, so an earlier date would otherwise show the mistake.
+ */
+export function ledgerAt(ledger: Ledger, date: string): Ledger {
+  return {
+    ...ledger,
+    entries: ledger.entries
+      .filter(
+        (entry) =>
+          entry.date <= date && entry.kind !== "reversal" && entry.reversed_by === undefined,
+      )
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
+  };
+}
+
 /** Balance in the account's own direction: positive means "has some". */
 export function balanceOf(
   state: Pick<LedgerState, "balances">,
