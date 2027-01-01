@@ -13,6 +13,7 @@ import {
   type OperationId,
   type Values,
 } from "@/lib/accounting/operations";
+import { formatMoney } from "@/lib/format";
 
 import { runOperation } from "./actions";
 import { inputClass, newKey, primaryButton, secondaryButton } from "./ui";
@@ -36,6 +37,62 @@ function resolve(fields: Field[], context: OperationContext, typed: Values): Val
     }
   }
   return values;
+}
+
+const NEW_NAME = "+";
+
+/** Known names come from a list, so one customer is not spelt two ways. */
+function CustomerInput({
+  id,
+  names,
+  value,
+  describedBy,
+  onChange,
+}: {
+  id: string;
+  names: string[];
+  value: string;
+  describedBy?: string;
+  onChange: (value: string) => void;
+}) {
+  const [typing, setTyping] = useState(
+    names.length === 0 || (value !== "" && !names.includes(value)),
+  );
+  return (
+    <div className="grid gap-3">
+      {names.length > 0 ? (
+        <select
+          id={id}
+          className={inputClass}
+          aria-describedby={describedBy}
+          value={typing ? NEW_NAME : value}
+          onChange={(event) => {
+            const isNew = event.target.value === NEW_NAME;
+            setTyping(isNew);
+            onChange(isNew ? "" : event.target.value);
+          }}
+        >
+          <option value="">اختر...</option>
+          <option value={NEW_NAME}>+ اسم جديد</option>
+          {names.map((name) => (
+            <option key={name} value={name}>{name}</option>
+          ))}
+        </select>
+      ) : null}
+      {typing ? (
+        <input
+          id={names.length > 0 ? `${id}-new` : id}
+          className={inputClass}
+          aria-label={names.length > 0 ? "الاسم الجديد" : undefined}
+          aria-describedby={describedBy}
+          placeholder="اكتب الاسم"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          autoComplete="off"
+        />
+      ) : null}
+    </div>
+  );
 }
 
 function FieldInput({
@@ -123,6 +180,9 @@ function FieldInput({
   const lists: Partial<Record<Field["type"], { value: string; label: string }[]>> = {
     product: context.products.map((item) => ({ value: String(item.id), label: item.name })),
     batch: context.openBatches.map((item) => ({ value: String(item.id), label: item.name })),
+    debtor: context.customers
+      .filter((item) => item.due > 0)
+      .map((item) => ({ value: item.name, label: `${item.name}، عليه ${formatMoney(item.due)}` })),
     year: context.years.map((item) => ({ value: String(item.year), label: String(item.year) })),
   };
   const list = lists[field.type];
@@ -133,7 +193,15 @@ function FieldInput({
         {field.label}
         {field.optional ? <span className="font-normal text-brand-ink/65"> (اختياري)</span> : null}
       </label>
-      {list ? (
+      {field.type === "customer" ? (
+        <CustomerInput
+          id={id}
+          names={context.customers.map((item) => item.name)}
+          value={values[field.name]}
+          describedBy={shared["aria-describedby"]}
+          onChange={onChange}
+        />
+      ) : list ? (
         <select {...shared}>
           <option value="">{list.length > 0 ? "اختر..." : "لا يوجد ما تختاره بعد"}</option>
           {list.map((option) => (

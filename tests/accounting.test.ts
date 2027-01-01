@@ -21,6 +21,7 @@ import {
   type Values,
 } from "../lib/accounting/operations";
 import { operationContext, staffBalances } from "../lib/accounting/context";
+import { customerAccounts } from "../lib/accounting/customers";
 import { cashFlow, publicEntries } from "../lib/accounting/public";
 import { seedLedger } from "../lib/accounting/seed";
 import type { Ledger } from "../lib/accounting/types";
@@ -109,6 +110,7 @@ test("every guided operation builds a balanced entry", () => {
   assert.equal(computeState(ledger).batches[1].cost, 150);
   step("sell", { product: "1", qty: "3", price: "90", pay: "credit", party: "س" });
   step("collect", { amount: "270", party: "س" });
+  step("old_debt", { amount: "50", party: "س" });
   step("spoil_stock", { what: "product", product: "1", qty: "7" });
   step("spoil_stock", { what: "packaging", amount: "20" });
   step("give_products", { product: "1", qty: "10" });
@@ -339,6 +341,49 @@ test("each batch adds a wage to its workers' accounts until they are paid", () =
   const month = publicEntries(owed).find((entry) => entry.id === `أجور ${period}`);
   assert.equal(month?.cash, 0, "owed wages have not left the box");
   assert.ok(!JSON.stringify(month).includes("سري") && !JSON.stringify(month).includes("staff"));
+});
+
+test("each customer has an account of their own", () => {
+  const dues = (ledger: Ledger) =>
+    customerAccounts(ledger).map(({ name, due }) => [name, due]);
+  const sale = (party: string, qty: string) => ({ product: "1", qty, price: "100", pay: "credit", party });
+
+  let ledger = run(sheetExample(), "sell", sale("أنس السري", "6"));
+  ledger = run(ledger, "sell", sale("علا السرية", "2"));
+  // The same person, spelt without the hamza and with a stray space.
+  ledger = run(ledger, "sell", sale(" انس  السري ", "4"));
+  assert.deepEqual(dues(ledger), [["أنس السري", 1000], ["علا السرية", 200]]);
+  assert.equal(ledger.entries.at(-1)!.party, "أنس السري");
+
+  // Others' debts do not make room for a larger payment.
+  assert.throws(() => run(ledger, "collect", { party: "علا السرية", amount: "201" }), /أكبر مما على علا/);
+  assert.throws(() => run(ledger, "collect", { party: "غريب", amount: "1" }), /لا دين/);
+  assert.throws(() => run(ledger, "collect", { amount: "1" }), /اختر الزبون/);
+
+  const cash = balance(ledger, "1100");
+  ledger = run(ledger, "collect", { party: "علا السرية", amount: "200" });
+  ledger = run(ledger, "collect", { party: "أنس السري", amount: "300" });
+  assert.equal(balance(ledger, "1100"), cash + 500);
+  ledger = run(ledger, "old_debt", { party: "قديم سري", amount: "50" });
+  assert.equal(balance(ledger, "1100"), cash + 500, "an old debt is not cash");
+  assert.deepEqual(dues(ledger), [["أنس السري", 700], ["قديم سري", 50], ["علا السرية", 0]]);
+  assert.equal(
+    dues(ledger).reduce((sum, [, due]) => sum + Number(due), 0),
+    balance(ledger, "1200"),
+  );
+
+  // Cancelling the payment brings the debt back.
+  const payment = ledger.entries.find((entry) => entry.kind === "collect")!;
+  const undone = reverseEntry(ledger, payment.id, TODAY).ledger;
+  assert.deepEqual(dues(undone)[1], ["علا السرية", 200]);
+
+  // A misspelt cash sale leaves the list once it is cancelled.
+  const typo = run(ledger, "sell", { ...sale("خطأ", "1"), pay: "cash" });
+  assert.ok(dues(typo).some(([name]) => name === "خطأ"));
+  const fixed = reverseEntry(typo, typo.entries.at(-1)!.id, TODAY).ledger;
+  assert.ok(!dues(fixed).some(([name]) => name === "خطأ"));
+
+  assert.ok(!JSON.stringify(publicEntries(undone)).includes("سري"));
 });
 
 test("WhatsApp links are for mobile numbers only", () => {

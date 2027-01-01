@@ -235,7 +235,7 @@ export default function JournalForm({ today, accounts, templates }: JournalFormP
           </div>
         ) : null}
         <div>
-          <label htmlFor="je-party" className="mb-2 block font-medium">اسم الطرف (اختياري وخاص)</label>
+          <label htmlFor="je-party" className="mb-2 block font-medium">اسم الطرف (خاص، وضروري مع حساب «العملاء»)</label>
           <input id="je-party" value={head.party} onChange={(e) => setHead({ ...head, party: e.target.value })} className={inputClass} />
         </div>
         <div>

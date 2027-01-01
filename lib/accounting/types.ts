@@ -29,6 +29,7 @@ export type EntryKind =
   | "spoil_stock"
   | "sell"
   | "collect"
+  | "old_debt"
   | "donation_cash"
   | "donation_in_kind"
   | "charity"

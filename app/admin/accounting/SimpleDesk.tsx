@@ -1,19 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
 
 import {
   OPERATIONS,
   OPERATION_GROUPS,
   type OperationContext,
-  type OperationId,
-  type Values,
 } from "@/lib/accounting/operations";
 import { formatMoney } from "@/lib/format";
 
-import OperationForm from "./OperationForm";
 import { primaryButton, secondaryButton } from "./ui";
+import { useGuidedStep } from "./useGuidedStep";
 
 type SimpleDeskProps = {
   context: OperationContext;
@@ -22,39 +19,12 @@ type SimpleDeskProps = {
 
 /** Everyday operations as plain buttons; each opens a short guided form. */
 export default function SimpleDesk({ context, accountNames }: SimpleDeskProps) {
-  const [open, setOpen] = useState<{ id: OperationId; preset: Values; run: number } | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const top = useRef<HTMLDivElement>(null);
-  const start = (id: OperationId, preset: Values = {}) => {
-    setMessage(null);
-    setOpen((current) => ({ id, preset, run: (current?.run ?? 0) + 1 }));
-  };
-
-  // The buttons are below the form on long screens.
-  useEffect(() => {
-    if (open || message) top.current?.scrollIntoView({ block: "start" });
-  }, [open, message]);
+  const { top, start, notice, form } = useGuidedStep(context, accountNames);
 
   return (
     <div ref={top} className="scroll-mt-6">
-      {message ? (
-        <p role="status" className="mb-6 rounded-xl bg-brand-lime px-5 py-4 font-bold">{message}</p>
-      ) : null}
-
-      {open ? (
-        <OperationForm
-          key={open.run}
-          id={open.id}
-          context={context}
-          preset={open.preset}
-          accountNames={accountNames}
-          onClose={() => setOpen(null)}
-          onSaved={(saved) => {
-            setOpen(null);
-            setMessage(saved);
-          }}
-        />
-      ) : (
+      {notice}
+      {form ?? (
         <>
           <section className="rounded-2xl bg-brand-ivory p-5 md:p-7">
             <div className="flex flex-wrap items-center justify-between gap-4">

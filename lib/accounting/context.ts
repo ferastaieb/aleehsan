@@ -1,4 +1,5 @@
 import { WAGES_DUE } from "./chart";
+import { customerAccounts } from "./customers";
 import { computeState, openResults, round2 } from "./engine";
 import type { OperationContext } from "./operations";
 import type { Employee } from "../types";
@@ -36,6 +37,9 @@ export function operationContext(
     staff: employees
       .filter((employee) => employee.status === "active" && employee.wage_type === "batch")
       .map(({ id, name, wage }) => ({ id, name: name || "موظف بدون اسم", wage })),
+    customers: customerAccounts(ledger)
+      .filter((customer) => customer.name)
+      .map(({ name, due }) => ({ name, due })),
     usd: state.usd,
     lastRate: ledger.entries.findLast((entry) => entry.rate !== undefined)?.rate ?? null,
     openBatches: state.batches

@@ -11,6 +11,7 @@ import {
   EQUIPMENT,
   EXCHANGE,
   FINISHED,
+  OPENING,
   OTHER_EXPENSES,
   PACKAGING,
   PRINTING,
@@ -24,6 +25,7 @@ import {
   WAGES_DUE,
   WIP,
 } from "./chart";
+import { knownName } from "./customers";
 import { LedgerError, round2, type NewEntry } from "./engine";
 import type { EntryKind, EntryLine, StockState } from "./types";
 
@@ -43,6 +45,7 @@ export type OperationId =
   | "spoil_stock"
   | "sell"
   | "collect"
+  | "old_debt"
   | "donation_cash"
   | "donation_in_kind"
   | "charity"
@@ -70,6 +73,8 @@ export type OperationContext = {
   }[];
   /** Employees paid by the batch, and their wage for one. */
   staff: { id: number; name: string; wage: number }[];
+  /** Known customers and what each owes. */
+  customers: { name: string; due: number }[];
   /** Dollars held. */
   usd: number;
   /** The exchange rate used last, as a suggestion. */
@@ -86,7 +91,7 @@ export type Field = {
   name: string;
   label: string;
   hint?: (context: OperationContext, values: Values) => string | null;
-  type: "money" | "count" | "text" | "date" | "choice" | "product" | "batch" | "year" | "staff";
+  type: "money" | "count" | "text" | "date" | "choice" | "product" | "batch" | "year" | "staff" | "customer" | "debtor";
   options?: { value: string; label: string }[];
   optional?: boolean;
   initial?: (context: OperationContext, values: Values) => string;
@@ -219,6 +224,20 @@ const partyField = (label: string, when?: Field["when"], optional = true): Field
   hint: () => "الاسم خاص بالإدارة ولا يظهر للزوار.",
   ...(when ? { when } : {}),
 });
+const customerField = (label: string, optional = false): Field => ({
+  ...partyField(label, undefined, optional),
+  type: "customer",
+});
+
+/** The customer under the name the books already use, and what they owe. */
+function customerOf(context: OperationContext, values: Values) {
+  const name = knownName(context.customers.map((item) => item.name), text(values, "party"));
+  return { name, due: context.customers.find((item) => item.name === name)?.due ?? 0 };
+}
+
+const owes = (name: string, due: number) =>
+  due > 0 ? `يصبح مجموع ما على ${name} ${formatMoney(due)}.` : `لا يبقى شيء على ${name}.`;
+
 const choice = (
   name: string,
   label: string,
@@ -639,7 +658,7 @@ export const OPERATIONS: Operation[] = [
             ["cash", "نقداً، دخل الصندوق"],
             ["credit", "على الحساب، يُدفع لاحقاً"],
           ]),
-          partyField("اسم الزبون أو نقطة البيع"),
+          customerField("الزبون أو نقطة البيع", true),
           dateField,
           noteField,
         ],
@@ -657,9 +676,10 @@ export const OPERATIONS: Operation[] = [
       const cost = takeFromStock(context, item.id, item.name, qty);
       const total = round2(sold * price);
       const profit = round2(total - cost);
+      const customer = customerOf(context, values);
       return {
         draft: {
-          ...common(values),
+          ...common({ ...values, party: customer.name }),
           kind: "sell",
           memo: `بيع ${byPack ? `${formatPacks(sold)} (${formatPieces(qty)})` : formatPieces(qty)} – ${item.name}`,
           lines: lines(
@@ -673,7 +693,7 @@ export const OPERATIONS: Operation[] = [
         },
         plain: [
           onCredit(values)
-            ? `يصبح لك على الزبون ${formatMoney(total)}.`
+            ? `يُضاف ${formatMoney(total)} إلى حساب الزبون. ${owes(customer.name, round2(customer.due + total))}`
             : `يدخل الصندوق ${formatMoney(total)}.`,
           profit >= 0
             ? `كلّف صنع هذه القطع ${formatMoney(cost)}، فالربح ${formatMoney(profit)}.`
@@ -691,10 +711,25 @@ export const OPERATIONS: Operation[] = [
       {
         title: "كم قبضت؟",
         fields: [
+          {
+            name: "party",
+            label: "من دفع؟",
+            type: "debtor",
+            hint: (context) =>
+              context.customers.some((item) => item.due > 0)
+                ? null
+                : "لا دين مسجّلاً على أحد. سجّل البيع على الحساب أو الدين القديم أولاً.",
+          },
           money("amount", "المبلغ المقبوض", {
-            hint: (context) => `مجموع ما على الزبائن: ${formatMoney(context.balances[RECEIVABLES] ?? 0)}`,
+            initial: (context, values) => {
+              const { due } = customerOf(context, values);
+              return due > 0 ? String(due) : "";
+            },
+            hint: (context, values) => {
+              const { due } = customerOf(context, values);
+              return due > 0 ? `عليه ${formatMoney(due)}. إن دفع جزءاً منه فاكتب ما دفعه فقط.` : null;
+            },
           }),
-          partyField("اسم الزبون", undefined, false),
           dateField,
           noteField,
         ],
@@ -702,13 +737,50 @@ export const OPERATIONS: Operation[] = [
     ],
     build: (context, values) => {
       const value = amount(values, "amount", "المبلغ");
-      const due = context.balances[RECEIVABLES] ?? 0;
+      const { name, due } = customerOf(context, values);
+      if (!name) throw new LedgerError("اختر الزبون الذي دفع.");
+      if (due <= 0) throw new LedgerError(`لا دين مسجّلاً على ${name}.`);
       if (value > due) {
-        throw new LedgerError(`المبلغ أكبر من مجموع ما على الزبائن (${formatMoney(due)}).`);
+        throw new LedgerError(`المبلغ أكبر مما على ${name} (${formatMoney(due)}).`);
       }
-      return simple("collect", values, "قبض ثمن مبيعات سابقة", lines(dr(CASH, value), cr(RECEIVABLES, value)), [
-        `يدخل الصندوق ${formatMoney(value)} وينقص ما على الزبائن بالمقدار نفسه.`,
-      ]);
+      return simple(
+        "collect",
+        { ...values, party: name },
+        "قبض ثمن مبيعات سابقة",
+        lines(dr(CASH, value), cr(RECEIVABLES, value)),
+        [`يدخل الصندوق ${formatMoney(value)}.`, owes(name, round2(due - value))],
+      );
+    },
+  },
+  {
+    id: "old_debt",
+    title: "دين قديم على زبون",
+    summary: "بضاعة أخذها قبل النظام ولم يدفع ثمنها.",
+    group: "sales",
+    steps: [
+      {
+        title: "من عليه الدين؟",
+        fields: [
+          customerField("الزبون أو نقطة البيع"),
+          money("amount", "المبلغ الذي عليه", {
+            hint: () => "بالليرة الجديدة: احذف صفرين من المبلغ القديم.",
+          }),
+          dateField,
+          noteField,
+        ],
+      },
+    ],
+    build: (context, values) => {
+      const value = amount(values, "amount", "المبلغ");
+      const { name, due } = customerOf(context, values);
+      if (!name) throw new LedgerError("اكتب اسم الزبون لتعرف لاحقاً من عليه المبلغ.");
+      return simple(
+        "old_debt",
+        { ...values, party: name },
+        "رصيد افتتاحي: ثمن بضاعة بيعت قبل النظام ولم يُقبض",
+        lines(dr(RECEIVABLES, value), cr(OPENING, value)),
+        [owes(name, round2(due + value)), "لا يتغير الصندوق الآن. يزيد عندما تسجّل القبض."],
+      );
     },
   },
   {

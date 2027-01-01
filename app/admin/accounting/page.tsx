@@ -69,7 +69,7 @@ export default async function AccountingPage({ searchParams }: PageProps) {
     { label: "صندوق الليرة", amount: value(CASH) },
     { label: "صندوق الدولار ($)", amount: state.usd },
     { label: "المخزون", amount: round2(value(RAW) + value(PACKAGING) + value(WIP) + value(FINISHED)) },
-    { label: "لنا على الزبائن", amount: value(RECEIVABLES) },
+    { label: "لنا على الزبائن", amount: value(RECEIVABLES), href: "/admin/customers" },
     { label: "علينا للموردين والعاملين", amount: round2(-(value(SUPPLIERS) + value(WAGES_DUE))) },
   ];
 
@@ -84,7 +84,13 @@ export default async function AccountingPage({ searchParams }: PageProps) {
         <dl className="mx-auto grid max-w-5xl grid-cols-2 gap-x-6 gap-y-4 px-5 py-5 md:grid-cols-5 md:px-6">
           {figures.map((figure) => (
             <div key={figure.label}>
-              <dt className="text-[15px]">{figure.label}</dt>
+              <dt className="text-[15px]">
+                {figure.href ? (
+                  <Link href={figure.href} className="underline underline-offset-4">{figure.label}</Link>
+                ) : (
+                  figure.label
+                )}
+              </dt>
               <dd className="text-2xl font-bold tabular-nums">{formatNumber(figure.amount)}</dd>
             </div>
           ))}

@@ -1,8 +1,9 @@
 "use server";
 
 import { isAdmin } from "@/lib/auth";
-import { CASH_USD, fullChart, nextAccountCode } from "@/lib/accounting/chart";
+import { CASH_USD, RECEIVABLES, fullChart, nextAccountCode } from "@/lib/accounting/chart";
 import { operationContext } from "@/lib/accounting/context";
+import { customerAccounts, knownName } from "@/lib/accounting/customers";
 import { LedgerError, addEntry, reverseEntry, round2 } from "@/lib/accounting/engine";
 import { buildOperation, type Values } from "@/lib/accounting/operations";
 import type { Entry, Ledger } from "@/lib/accounting/types";
@@ -59,6 +60,9 @@ export async function runOperation(
       ])
     : [[], []];
   return change((ledger) => {
+    // A retry after a lost connection: the debt or stock it used is already gone.
+    const saved = ledger.entries.find((entry) => entry.key && entry.key === clean(key, 40));
+    if (saved) return { ledger, message: savedAs(saved) };
     const built = buildOperation(
       operationContext(ledger, products, todayInSyria(), employees),
       id,
@@ -110,7 +114,11 @@ export async function saveManualEntry(
       0,
     );
     const dollars = Math.abs(read(input.usd));
-    const party = clean(input.party);
+    let party = clean(input.party);
+    if (lines.some((line) => line.account === RECEIVABLES)) {
+      if (!party) throw new LedgerError("اكتب اسم الزبون في «اسم الطرف» ليُحسب المبلغ على حسابه.");
+      party = knownName(customerAccounts(ledger).map((item) => item.name), party);
+    }
     const note = clean(input.note);
     const { ledger: next, entry } = addEntry(ledger, {
       draft: {
